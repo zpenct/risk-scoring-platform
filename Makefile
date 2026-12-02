@@ -29,10 +29,10 @@ lint:
 test:
 	$(PY) -m pytest -q
 
-# Targets below are added by later tasks. Each one is replaced in the phase noted.
-
 data-synth:
-	@$(call not_implemented,0)
+	$(PY) -m riskplat.data.synthetic
+
+# Targets below are added by later tasks. Each one is replaced in the phase noted.
 
 data-check:
 	@$(call not_implemented,1)
