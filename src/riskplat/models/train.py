@@ -24,8 +24,9 @@ from riskplat.data import schema
 from riskplat.data.ingest import load_transactions
 from riskplat.features import MODEL_FEATURES, V1_FEATURES, compute_features
 from riskplat.models.evaluate import evaluate_scores
-from riskplat.models.preprocess import fit_preprocessor
-from riskplat.models.registry import save_model, set_current
+from riskplat.models.preprocess import Preprocessor, fit_preprocessor
+from riskplat.models.registry import ModelBundle, save_model, set_current
+from riskplat.models.threshold import cost_curve, plot_cost_curve, select_threshold
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ LIGHTGBM_PARAMS: dict[str, Any] = {
     "verbose": -1,
 }
 INITIAL_CURRENT = "v1"
+COST_FP = 1.0  # cost of one false positive; a false negative costs cost_ratio times this
 
 
 def git_sha(root: Path) -> str:
@@ -108,6 +110,56 @@ def _metadata(
     }
 
 
+def _finalize(
+    version: str,
+    model_type: str,
+    feature_list: list[str],
+    estimator: Any,
+    preprocessor: Preprocessor,
+    data: tuple[pd.DataFrame, pd.Series, pd.Series],
+    cfg: Config,
+    models_dir: Path,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Select the threshold on validation, evaluate every split, plot and save the model."""
+    features, y, split = data
+    bundle = ModelBundle(version, estimator, preprocessor, {})
+    scores = {name: bundle.score(features[split == name]) for name in ("train", "val")}
+    labels = {name: y[split == name] for name in ("train", "val", "test")}
+
+    # Only training and validation rows are used up to and including threshold selection.
+    cost_fp = COST_FP
+    cost_fn = cfg.cost_ratio * cost_fp
+    threshold = select_threshold(labels["val"], scores["val"], cost_fn, cost_fp)
+    metrics = {
+        name: evaluate_scores(
+            labels[name], scores[name], threshold, cost_fn=cost_fn, cost_fp=cost_fp
+        )
+        for name in ("train", "val")
+    }
+
+    # The test split is scored once, after the threshold is fixed. It never selects anything.
+    test_scores = bundle.score(features[split == "test"])
+    metrics["test"] = evaluate_scores(
+        labels["test"], test_scores, threshold, cost_fn=cost_fn, cost_fp=cost_fp
+    )
+
+    thresholds, costs = cost_curve(labels["val"], scores["val"], cost_fn, cost_fp)
+    plot_cost_curve(
+        thresholds,
+        costs,
+        threshold,
+        cfg.reports_dir / "figures" / f"threshold_{version}.png",
+        f"{version}: expected cost vs threshold (FN:FP = {cfg.cost_ratio:g}:1, validation)",
+    )
+
+    metadata = _metadata(version, model_type, feature_list, cfg, metrics)
+    metadata["threshold"] = threshold
+    metadata.update(extra or {})
+    save_model(version, {"model": estimator, "preprocessor": preprocessor}, metadata, models_dir)
+    return metadata
+
+
 def train_all(
     cfg: Config,
     raw: pd.DataFrame | None = None,
@@ -121,7 +173,8 @@ def train_all(
     """
     raw = load_transactions(cfg) if raw is None else raw
     models_dir = cfg.models_dir if models_dir is None else models_dir
-    features, y, split = prepare_dataset(raw, cfg)
+    data = prepare_dataset(raw, cfg)
+    features, y, split = data
     train, val = split == "train", split == "val"
 
     results: dict[str, dict[str, Any]] = {}
@@ -129,45 +182,47 @@ def train_all(
     # v1: previous model, reduced features, logistic regression.
     linear = fit_preprocessor(features[train], V1_FEATURES, mode="linear")
     v1 = LogisticRegression(**LOGISTIC_PARAMS).fit(linear.transform(features[train]), y[train])
-    v1_metrics = {
-        "train": evaluate_scores(
-            y[train], v1.predict_proba(linear.transform(features[train]))[:, 1]
-        ),
-        "val": evaluate_scores(y[val], v1.predict_proba(linear.transform(features[val]))[:, 1]),
-    }
-    results["v1"] = _metadata("v1", "logistic_regression", V1_FEATURES, cfg, v1_metrics)
-    save_model("v1", {"model": v1, "preprocessor": linear}, results["v1"], models_dir)
+    results["v1"] = _finalize(
+        "v1", "logistic_regression", V1_FEATURES, v1, linear, data, cfg, models_dir
+    )
 
     # v2: candidate, full features, LightGBM with early stopping on validation.
     tree = fit_preprocessor(features[train], MODEL_FEATURES, mode="tree")
-    x_train, x_val = tree.transform(features[train]), tree.transform(features[val])
     v2 = lgb.LGBMClassifier(**LIGHTGBM_PARAMS)
     v2.fit(
-        x_train,
+        tree.transform(features[train]),
         y[train],
-        eval_X=x_val,
+        eval_X=tree.transform(features[val]),
         eval_y=y[val],
         eval_metric="average_precision",
         callbacks=[lgb.early_stopping(EARLY_STOPPING_ROUNDS, verbose=False)],
     )
-    v2_metrics = {
-        "train": evaluate_scores(y[train], v2.predict_proba(x_train)[:, 1]),
-        "val": evaluate_scores(y[val], v2.predict_proba(x_val)[:, 1]),
-    }
-    results["v2"] = _metadata("v2", "lightgbm", MODEL_FEATURES, cfg, v2_metrics)
-    results["v2"]["best_iteration"] = int(v2.best_iteration_ or LIGHTGBM_PARAMS["n_estimators"])
-    save_model("v2", {"model": v2, "preprocessor": tree}, results["v2"], models_dir)
+    best_iteration = int(v2.best_iteration_ or LIGHTGBM_PARAMS["n_estimators"])
+    results["v2"] = _finalize(
+        "v2",
+        "lightgbm",
+        MODEL_FEATURES,
+        v2,
+        tree,
+        data,
+        cfg,
+        models_dir,
+        extra={"best_iteration": best_iteration},
+    )
 
     if make_current:
         set_current(INITIAL_CURRENT, models_dir)
     for version, metadata in results.items():
         logger.info(
-            "model_trained version=%s type=%s train_pr_auc=%.4f val_pr_auc=%.4f val_base_rate=%.4f",
+            "model_trained version=%s type=%s threshold=%.4f val_pr_auc=%.4f test_pr_auc=%.4f "
+            "test_cost=%.1f test_base_rate=%.4f",
             version,
             metadata["model_type"],
-            metadata["metrics"]["train"]["pr_auc"],
+            metadata["threshold"],
             metadata["metrics"]["val"]["pr_auc"],
-            metadata["metrics"]["val"]["fraud_rate"],
+            metadata["metrics"]["test"]["pr_auc"],
+            metadata["metrics"]["test"]["expected_cost"],
+            metadata["metrics"]["test"]["fraud_rate"],
         )
     return results
 
