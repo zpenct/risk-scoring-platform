@@ -38,7 +38,7 @@ data-check:
 	$(PY) -m riskplat.data.ingest
 
 train:
-	@$(call not_implemented,1)
+	$(PY) -m riskplat.models.train
 
 validate:
 	@$(call not_implemented,2)
