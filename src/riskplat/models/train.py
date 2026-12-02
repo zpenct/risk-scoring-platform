@@ -15,16 +15,15 @@ from pathlib import Path
 from typing import Any
 
 import lightgbm as lgb
-import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score
 
 from riskplat.calendar import day_index_series, split_for_day_series
 from riskplat.config import Config, load_config
 from riskplat.data import schema
 from riskplat.data.ingest import load_transactions
 from riskplat.features import MODEL_FEATURES, V1_FEATURES, compute_features
+from riskplat.models.evaluate import evaluate_scores
 from riskplat.models.preprocess import fit_preprocessor
 from riskplat.models.registry import save_model, set_current
 
@@ -109,14 +108,6 @@ def _metadata(
     }
 
 
-def _split_metrics(y: pd.Series, scores: np.ndarray) -> dict[str, float]:
-    return {
-        "n": int(len(y)),
-        "fraud_rate": float(y.mean()),
-        "pr_auc": float(average_precision_score(y, scores)),
-    }
-
-
 def train_all(
     cfg: Config,
     raw: pd.DataFrame | None = None,
@@ -139,10 +130,10 @@ def train_all(
     linear = fit_preprocessor(features[train], V1_FEATURES, mode="linear")
     v1 = LogisticRegression(**LOGISTIC_PARAMS).fit(linear.transform(features[train]), y[train])
     v1_metrics = {
-        "train": _split_metrics(
+        "train": evaluate_scores(
             y[train], v1.predict_proba(linear.transform(features[train]))[:, 1]
         ),
-        "val": _split_metrics(y[val], v1.predict_proba(linear.transform(features[val]))[:, 1]),
+        "val": evaluate_scores(y[val], v1.predict_proba(linear.transform(features[val]))[:, 1]),
     }
     results["v1"] = _metadata("v1", "logistic_regression", V1_FEATURES, cfg, v1_metrics)
     save_model("v1", {"model": v1, "preprocessor": linear}, results["v1"], models_dir)
@@ -160,8 +151,8 @@ def train_all(
         callbacks=[lgb.early_stopping(EARLY_STOPPING_ROUNDS, verbose=False)],
     )
     v2_metrics = {
-        "train": _split_metrics(y[train], v2.predict_proba(x_train)[:, 1]),
-        "val": _split_metrics(y[val], v2.predict_proba(x_val)[:, 1]),
+        "train": evaluate_scores(y[train], v2.predict_proba(x_train)[:, 1]),
+        "val": evaluate_scores(y[val], v2.predict_proba(x_val)[:, 1]),
     }
     results["v2"] = _metadata("v2", "lightgbm", MODEL_FEATURES, cfg, v2_metrics)
     results["v2"]["best_iteration"] = int(v2.best_iteration_ or LIGHTGBM_PARAMS["n_estimators"])
