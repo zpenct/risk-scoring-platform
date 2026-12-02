@@ -1,0 +1,33 @@
+# Python environments and caches
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets
+.env
+secrets/
+secrets/*.json
+kaggle.json
+
+# Data (generate or download; never commit)
+data/raw/
+data/synthetic/
+data/processed/
+data/*.duckdb
+data/*.duckdb.wal
+
+# Model artifacts (metadata.json may be committed)
+models/*/model.joblib
+models/*/encoders.joblib
+
+# Generated runtime output
+reports/shadow/
+
+# Airflow
+airflow/logs/
+logs/

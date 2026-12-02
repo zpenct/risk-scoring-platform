@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "riskplat"
+version = "0.1.0"
+description = "Fraud risk scoring platform: batch and online scoring, release gate, drift monitoring, agent layer."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pandas>=3.1,<4",
+    "numpy>=2.5,<3",
+    "pyarrow>=26.0,<27",
+    "scikit-learn>=1.9,<2",
+    "lightgbm>=4.7,<5",
+    "joblib>=1.6,<2",
+    "duckdb>=2.0,<3",
+    "pyyaml>=6.0,<7",
+    "pydantic>=2.14,<3",
+    "python-dotenv>=1.2,<2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.2,<10",
+    "ruff>=0.17,<0.18",
+]
+serving = [
+    "fastapi>=0.165,<1",
+    "uvicorn>=0.55,<1",
+    "redis>=8.2,<9",
+    "httpx>=0.29,<1",
+]
+bigquery = [
+    "google-cloud-bigquery>=3.47,<4",
+    "db-dtypes>=1.9,<2",
+]
+agent = [
+    "mcp>=2.3,<3",
+    "anthropic>=2.16,<3",
+]
+loadtest = [
+    "locust>=2.48,<3",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "W"]
