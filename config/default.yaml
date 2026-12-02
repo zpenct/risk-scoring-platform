@@ -1,0 +1,60 @@
+# Default configuration. Environment variables (and .env) override these values.
+# Env var names are the uppercase field names; see docs/ARCHITECTURE.md section 11.
+
+# Data and calendar
+data_source: synthetic            # synthetic | real
+start_date: 2017-12-01            # day_index 0 maps to this date (synthetic calendar)
+
+# Time-based split by day_index (inclusive ranges)
+splits:
+  train_start: 0
+  train_end: 119
+  val_start: 120
+  val_end: 149
+  test_start: 150
+  test_end: 181
+
+# Model threshold: expected cost = FN * cost_ratio + FP * 1
+cost_ratio: 10
+
+# Warehouse
+warehouse_backend: duckdb         # duckdb | bigquery
+gcp_project: null
+bq_dataset: risk_scoring
+google_application_credentials: null
+
+# Redis, cache and serving
+redis_url: redis://localhost:6379/0
+redis_timeout_ms: 50
+cache_enabled: true
+cache_ttl_seconds: 300
+inference_timeout_ms: 200
+reload_seconds: 10                # how often the API re-reads rollout config and models/CURRENT
+
+# Rollout (hot-reloaded by the API)
+rollout:
+  stable: v1
+  challenger: v2
+  mode: "off"                     # off | shadow | canary (quoted: bare off is a YAML boolean)
+  canary_percent: 10
+
+# Drift monitoring
+drift:
+  warn_threshold: 0.1             # PSI below this is "ok"
+  critical_threshold: 0.25        # PSI above this is "critical"
+  simulate: false                 # inject simulated drift (always labelled as simulated)
+  simulate_last_days: 7
+  simulate_amount_factor: 3.0
+
+# Agent (opt-in)
+anthropic_api_key: null
+anthropic_model: claude-sonnet-5-5
+
+# Paths, relative to the repository root
+paths:
+  data_raw: data/raw
+  data_synthetic: data/synthetic
+  data_processed: data/processed
+  warehouse_file: data/warehouse.duckdb
+  models: models
+  reports: reports

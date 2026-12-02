@@ -1,0 +1,77 @@
+# Targets from docs/ARCHITECTURE.md section 12.
+# Works with GNU make using cmd.exe (Windows) or sh (Linux, macOS, Git Bash).
+# Recipes call Python with double-quoted arguments only, so they behave the same in both shells.
+
+ifeq ($(OS),Windows_NT)
+VENV_PY := .venv/Scripts/python.exe
+else
+VENV_PY := .venv/bin/python
+endif
+
+# Use the project venv when it exists, otherwise whatever `python` is on PATH
+# (an activated venv, or the interpreter set up by CI).
+PY := $(if $(wildcard $(VENV_PY)),$(VENV_PY),python)
+
+# Usage: $(call not_implemented,<phase number>)
+not_implemented = $(PY) -c "import sys; print('not implemented yet (phase $(1))'); sys.exit(1)"
+
+.PHONY: setup lint test data-synth data-check train validate release up down backfill serve \
+	loadtest drift mcp agent agent-eval demo
+
+# Creates .venv only if it does not exist (Windows refuses to overwrite a running python.exe).
+setup:
+	$(if $(wildcard $(VENV_PY)),,python -m venv .venv)
+	$(VENV_PY) -m pip install -e ".[dev]"
+
+lint:
+	$(PY) -m ruff check .
+
+test:
+	$(PY) -m pytest -q
+
+# Targets below are added by later tasks. Each one is replaced in the phase noted.
+
+data-synth:
+	@$(call not_implemented,0)
+
+data-check:
+	@$(call not_implemented,1)
+
+train:
+	@$(call not_implemented,1)
+
+validate:
+	@$(call not_implemented,2)
+
+release:
+	@$(call not_implemented,5)
+
+up:
+	@$(call not_implemented,3)
+
+down:
+	@$(call not_implemented,3)
+
+backfill:
+	@$(call not_implemented,3)
+
+serve:
+	@$(call not_implemented,4)
+
+loadtest:
+	@$(call not_implemented,4)
+
+drift:
+	@$(call not_implemented,5)
+
+mcp:
+	@$(call not_implemented,6)
+
+agent:
+	@$(call not_implemented,6)
+
+agent-eval:
+	@$(call not_implemented,6)
+
+demo:
+	@$(call not_implemented,7)
