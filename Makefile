@@ -35,7 +35,7 @@ data-synth:
 # Targets below are added by later tasks. Each one is replaced in the phase noted.
 
 data-check:
-	@$(call not_implemented,1)
+	$(PY) -m riskplat.data.ingest
 
 train:
 	@$(call not_implemented,1)

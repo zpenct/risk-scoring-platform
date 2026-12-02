@@ -203,9 +203,7 @@ def _read_yaml(path: Path) -> dict[str, Any]:
     return data
 
 
-def _apply_env(
-    data: dict[str, Any], variables: Mapping[str, str]
-) -> dict[tuple[str, ...], str]:
+def _apply_env(data: dict[str, Any], variables: Mapping[str, str]) -> dict[tuple[str, ...], str]:
     """Write environment overrides into ``data``; return which variable set which location."""
     applied: dict[tuple[str, ...], str] = {}
     for name, location in ENV_VARS.items():
