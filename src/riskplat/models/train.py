@@ -34,7 +34,9 @@ RANDOM_SEED = 42
 EARLY_STOPPING_ROUNDS = 50
 LOGISTIC_PARAMS: dict[str, Any] = {"C": 1.0, "max_iter": 1000, "random_state": RANDOM_SEED}
 LIGHTGBM_PARAMS: dict[str, Any] = {
-    "n_estimators": 500,
+    # Upper limit only: early stopping on validation decides the real number of trees. If
+    # training ever stops exactly here, train_all logs a warning (the limit is holding it back).
+    "n_estimators": 3000,
     "learning_rate": 0.05,
     "num_leaves": 31,
     "min_child_samples": 20,
@@ -47,8 +49,27 @@ LIGHTGBM_PARAMS: dict[str, Any] = {
     "n_jobs": 1,
     "verbose": -1,
 }
+# Cheaper settings used by the release gate for sanity retrains (shuffled labels, split comparison).
+FAST_LIGHTGBM_PARAMS: dict[str, Any] = {
+    **LIGHTGBM_PARAMS,
+    "n_estimators": 100,
+    "learning_rate": 0.1,
+}
+PREPROCESSOR_MODE = {"logistic_regression": "linear", "lightgbm": "tree"}
 INITIAL_CURRENT = "v1"
 COST_FP = 1.0  # cost of one false positive; a false negative costs cost_ratio times this
+
+
+def build_estimator(model_type: str, *, fast: bool = False) -> Any:
+    """Unfitted estimator for a ``model_type`` from model metadata.
+
+    ``fast=True`` returns a cheaper LightGBM (100 trees, no early stopping) for sanity checks.
+    """
+    if model_type == "logistic_regression":
+        return LogisticRegression(**LOGISTIC_PARAMS)
+    if model_type == "lightgbm":
+        return lgb.LGBMClassifier(**(FAST_LIGHTGBM_PARAMS if fast else LIGHTGBM_PARAMS))
+    raise ValueError(f"Unknown model_type {model_type!r}")
 
 
 def git_sha(root: Path) -> str:
@@ -155,6 +176,7 @@ def _finalize(
 
     metadata = _metadata(version, model_type, feature_list, cfg, metrics)
     metadata["threshold"] = threshold
+    metadata["threshold_selected_on"] = "val"
     metadata.update(extra or {})
     save_model(version, {"model": estimator, "preprocessor": preprocessor}, metadata, models_dir)
     return metadata
@@ -181,14 +203,14 @@ def train_all(
 
     # v1: previous model, reduced features, logistic regression.
     linear = fit_preprocessor(features[train], V1_FEATURES, mode="linear")
-    v1 = LogisticRegression(**LOGISTIC_PARAMS).fit(linear.transform(features[train]), y[train])
+    v1 = build_estimator("logistic_regression").fit(linear.transform(features[train]), y[train])
     results["v1"] = _finalize(
         "v1", "logistic_regression", V1_FEATURES, v1, linear, data, cfg, models_dir
     )
 
     # v2: candidate, full features, LightGBM with early stopping on validation.
     tree = fit_preprocessor(features[train], MODEL_FEATURES, mode="tree")
-    v2 = lgb.LGBMClassifier(**LIGHTGBM_PARAMS)
+    v2 = build_estimator("lightgbm")
     v2.fit(
         tree.transform(features[train]),
         y[train],
@@ -197,7 +219,16 @@ def train_all(
         eval_metric="average_precision",
         callbacks=[lgb.early_stopping(EARLY_STOPPING_ROUNDS, verbose=False)],
     )
-    best_iteration = int(v2.best_iteration_ or LIGHTGBM_PARAMS["n_estimators"])
+    n_limit = LIGHTGBM_PARAMS["n_estimators"]
+    best_iteration = int(v2.best_iteration_ or n_limit)
+    early_stopped = best_iteration < n_limit
+    if not early_stopped:
+        logger.warning(
+            "early_stopping_not_reached version=v2 best_iteration=%d n_estimators=%d "
+            "hint=raise n_estimators",
+            best_iteration,
+            n_limit,
+        )
     results["v2"] = _finalize(
         "v2",
         "lightgbm",
@@ -207,7 +238,7 @@ def train_all(
         data,
         cfg,
         models_dir,
-        extra={"best_iteration": best_iteration},
+        extra={"best_iteration": best_iteration, "early_stopped": early_stopped},
     )
 
     if make_current:
