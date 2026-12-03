@@ -41,7 +41,7 @@ train:
 	$(PY) -m riskplat.models.train
 
 validate:
-	@$(call not_implemented,2)
+	$(PY) -m riskplat.release.gate
 
 release:
 	@$(call not_implemented,5)
