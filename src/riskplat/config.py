@@ -115,6 +115,12 @@ class DriftConfig(_Section):
         return self
 
 
+class ReleaseConfig(_Section):
+    """Settings of the release gate (`make validate`)."""
+
+    parity_sample_size: int = Field(gt=0)
+
+
 class PathsConfig(_Section):
     """Paths relative to the repository root."""
 
@@ -148,6 +154,7 @@ class Config(_Section):
 
     rollout: RolloutConfig
     drift: DriftConfig
+    release: ReleaseConfig
 
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = Field(min_length=1)

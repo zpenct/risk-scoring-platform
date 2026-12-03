@@ -1,5 +1,6 @@
 """Shared fixtures. Heavy ones are session-scoped so they are built once per test run."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -8,7 +9,9 @@ import pytest
 
 from riskplat.config import Config, SplitsConfig, load_config
 from riskplat.data.synthetic import generate
+from riskplat.features import compute_features
 from riskplat.models.train import train_all
+from riskplat.release.gate import GateContext
 
 SMALL_SPLITS = SplitsConfig(
     train_start=0, train_end=9, val_start=10, val_end=14, test_start=15, test_end=19
@@ -36,3 +39,24 @@ def small_world(tmp_path_factory: pytest.TempPathFactory) -> SmallWorld:
     raw = generate(n_days=20, rows_per_day=300, seed=4)
     train_all(cfg, raw=raw)
     return SmallWorld(cfg=cfg, raw=raw, models_dir=cfg.models_dir)
+
+
+@pytest.fixture
+def make_ctx(small_world: SmallWorld) -> Callable[..., GateContext]:
+    """Factory for a fresh ``GateContext`` on the small world (safe to modify in a test)."""
+
+    def build(
+        candidate: str = "v2",
+        champion: str | None = "v1",
+        feature_fn: Callable[..., pd.DataFrame] = compute_features,
+    ) -> GateContext:
+        return GateContext(
+            cfg=small_world.cfg,
+            candidate=candidate,
+            champion=champion,
+            models_dir=small_world.models_dir,
+            raw=small_world.raw,
+            feature_fn=feature_fn,
+        )
+
+    return build
