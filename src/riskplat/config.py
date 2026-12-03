@@ -123,6 +123,10 @@ class ReleaseConfig(_Section):
     pr_auc_tolerance: float = Field(ge=0)
     alert_rate_min: float = Field(ge=0, le=1)
     alert_rate_max: float = Field(gt=0, le=1)
+    shuffle_margin: float = Field(ge=0)
+    random_split_margin: float = Field(ge=0)
+    leak_auc_threshold: float = Field(gt=0.5, le=1)
+    future_check_cuts: int = Field(gt=0)
 
     @model_validator(mode="after")
     def _alert_band_ordered(self) -> ReleaseConfig:

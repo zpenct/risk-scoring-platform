@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+from sklearn.metrics import roc_auc_score
 
 from riskplat.data import schema
+from riskplat.models.evaluate import pr_auc
+from riskplat.models.preprocess import fit_preprocessor
+from riskplat.models.train import PREPROCESSOR_MODE, build_estimator
 from riskplat.release.gate import Check, CheckFn, GateContext
 
 SAMPLE_SEED = 0
@@ -294,7 +298,149 @@ def check_distribution_match(ctx: GateContext) -> Check:
     return Check(name, True, details)
 
 
-# Checks run by `make validate`, in this order. Later tasks append to this list.
+def _fit_fast_scorer(ctx: GateContext, train_rows: pd.Index, labels: np.ndarray):
+    """Fit a cheap model of the candidate's type and features; return ``score(frame)``."""
+    meta = ctx.candidate_bundle.metadata
+    features = list(meta["features"])
+    preprocessor = fit_preprocessor(
+        ctx.features.loc[train_rows], features, PREPROCESSOR_MODE[meta["model_type"]]
+    )
+    model = build_estimator(meta["model_type"], fast=True)
+    model.fit(preprocessor.transform(ctx.features.loc[train_rows]), labels)
+    return lambda frame: model.predict_proba(preprocessor.transform(frame))[:, 1]
+
+
+def check_label_shuffle(ctx: GateContext) -> Check:
+    """A model trained on shuffled labels must score at chance on validation.
+
+    Retrains a fast version of the candidate on the training rows with the labels permuted.
+    Validation PR-AUC should be close to the validation base rate. A much higher value means
+    the validation score does not depend on what was learned from training labels, which points
+    to a broken split or leaked evaluation data.
+    """
+    name = "label_shuffle"
+    train_rows = ctx.features.index[ctx.rows("train").to_numpy()]
+    val_rows = ctx.features.index[ctx.rows("val").to_numpy()]
+    shuffled = np.random.default_rng(SAMPLE_SEED).permutation(ctx.labels.loc[train_rows].to_numpy())
+    score = _fit_fast_scorer(ctx, train_rows, shuffled)
+
+    y_val = ctx.labels.loc[val_rows]
+    achieved = pr_auc(y_val, score(ctx.features.loc[val_rows]))
+    base_rate = float(y_val.mean())
+    margin = ctx.cfg.release.shuffle_margin
+    details = (
+        f"PR-AUC with shuffled training labels {achieved:.4f} vs validation base rate "
+        f"{base_rate:.4f} (allowed +{margin:g})"
+    )
+    if achieved > base_rate + margin:
+        return Check(name, False, details + "; far above chance, suspect leakage")
+    return Check(name, True, details)
+
+
+def check_time_vs_random_split(ctx: GateContext) -> Check:
+    """Informational: how much a random split would flatter the model compared with time.
+
+    Trains the same fast model once on the time split and once on a random split with the same
+    sizes (pooling train and validation days). A much higher random-split PR-AUC is only a
+    warning; it shows why time-based evaluation is used.
+    """
+    name = "time_vs_random_split"
+    time_train = ctx.features.index[ctx.rows("train").to_numpy()]
+    time_val = ctx.features.index[ctx.rows("val").to_numpy()]
+    labels = ctx.labels
+
+    score = _fit_fast_scorer(ctx, time_train, labels.loc[time_train].to_numpy())
+    time_ap = pr_auc(labels.loc[time_val], score(ctx.features.loc[time_val]))
+
+    pool = time_train.append(time_val)
+    shuffled = pool[np.random.default_rng(SAMPLE_SEED).permutation(len(pool))]
+    random_train, random_test = shuffled[: len(time_train)], shuffled[len(time_train) :]
+    score = _fit_fast_scorer(ctx, random_train, labels.loc[random_train].to_numpy())
+    random_ap = pr_auc(labels.loc[random_test], score(ctx.features.loc[random_test]))
+
+    margin = ctx.cfg.release.random_split_margin
+    details = (
+        f"fast model PR-AUC: time split {time_ap:.4f}, random split {random_ap:.4f} "
+        f"(difference {random_ap - time_ap:+.4f}, warn above +{margin:g})"
+    )
+    if random_ap - time_ap > margin:
+        return Check(
+            name,
+            False,
+            details + "; a random split would overstate quality",
+            severity="warning",
+        )
+    return Check(name, True, details, severity="warning")
+
+
+def _leak_scores(ctx: GateContext, features: list[str]) -> dict[str, float]:
+    """How well each feature alone separates fraud (ROC AUC folded to 0.5-1) on train + val."""
+    rows = ctx.features.index[(ctx.rows("train") | ctx.rows("val")).to_numpy()]
+    y = ctx.labels.loc[rows]
+    scores: dict[str, float] = {}
+    for feature in features:
+        column = ctx.features.loc[rows, feature]
+        if feature in schema.CATEGORICAL_COLUMNS:
+            # Few categories, so the per-category fraud rate is a fair single-feature score.
+            values = y.groupby(column.fillna("<missing>")).transform("mean")
+        else:
+            values = column.fillna(column.min() - 1.0)
+        auc = roc_auc_score(y, values)
+        scores[feature] = float(max(auc, 1.0 - auc))
+    return scores
+
+
+def _differing_columns(a: pd.DataFrame, b: pd.DataFrame) -> list[str]:
+    return [c for c in a.columns if not ((a[c] == b[c]) | (a[c].isna() & b[c].isna())).all()]
+
+
+def check_no_future_features(ctx: GateContext) -> Check:
+    """No feature carries the label or information from after the transaction.
+
+    1. Label leak: no single feature may separate fraud almost perfectly (ROC AUC above the
+       configured threshold). A column derived from the label does.
+    2. Future rows: features of rows up to a cut time must be identical when computed on the
+       data truncated at that time, so later rows cannot influence earlier features.
+    """
+    name = "no_future_features"
+    features = list(ctx.candidate_bundle.metadata["features"])
+    problems: list[str] = []
+
+    leak = _leak_scores(ctx, features)
+    limit = ctx.cfg.release.leak_auc_threshold
+    leaking = sorted((f for f, s in leak.items() if s >= limit), key=leak.get, reverse=True)
+    if leaking:
+        problems.append(
+            "features that almost perfectly separate fraud (label leak): "
+            + _listed([f"{f} AUC {leak[f]:.3f}" for f in leaking])
+        )
+
+    cuts = ctx.cfg.release.future_check_cuts
+    val_times = ctx.raw.loc[ctx.rows("val"), schema.TIME_COLUMN]
+    cut_times = np.quantile(val_times, [(i + 1) / (cuts + 1) for i in range(cuts)])
+    depend_on_future: set[str] = set()
+    for cut in cut_times:
+        prefix = ctx.raw[ctx.raw[schema.TIME_COLUMN] <= cut]
+        truncated = ctx.feature_fn(prefix)
+        depend_on_future.update(_differing_columns(truncated, ctx.features.loc[prefix.index]))
+    if depend_on_future:
+        problems.append(
+            "features change when later rows are removed (they use the future): "
+            + _listed(sorted(depend_on_future))
+        )
+
+    if problems:
+        return Check(name, False, "; ".join(problems))
+    best = max(leak, key=leak.get)
+    return Check(
+        name,
+        True,
+        f"strongest single feature {best} has AUC {leak[best]:.3f} (leak limit {limit:g}); "
+        f"features identical on data cut at {cuts} points",
+    )
+
+
+# Checks run by `make validate`, in this order.
 DEFAULT_CHECKS: list[CheckFn] = [
     check_data_source_consistent,
     check_feature_schema,
@@ -303,4 +449,7 @@ DEFAULT_CHECKS: list[CheckFn] = [
     check_cost_improvement,
     check_threshold_valid,
     check_distribution_match,
+    check_label_shuffle,
+    check_time_vs_random_split,
+    check_no_future_features,
 ]

@@ -53,6 +53,10 @@ release:
   pr_auc_tolerance: 0.0          # candidate PR-AUC may be this much below the champion's
   alert_rate_min: 0.001          # share of validation rows flagged must stay inside this band
   alert_rate_max: 0.20
+  shuffle_margin: 0.02           # PR-AUC with shuffled labels may exceed the base rate by this much
+  random_split_margin: 0.10      # warn if a random split scores this much above the time split
+  leak_auc_threshold: 0.98       # a single feature this good at separating fraud is treated as a leak
+  future_check_cuts: 3           # data is cut at this many points to prove features ignore the future
 
 # Agent (opt-in)
 anthropic_api_key: null
