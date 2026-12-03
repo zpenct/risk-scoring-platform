@@ -17,6 +17,9 @@ def test_defaults_from_yaml() -> None:
     assert cfg.cache_enabled is True
     assert cfg.rollout.mode == "off"
     assert (cfg.drift.warn_threshold, cfg.drift.critical_threshold) == (0.1, 0.25)
+    assert cfg.release.parity_sample_size == 500
+    assert cfg.release.pr_auc_tolerance == 0.0
+    assert (cfg.release.alert_rate_min, cfg.release.alert_rate_max) == (0.001, 0.20)
     assert cfg.anthropic_api_key is None
 
 
@@ -119,3 +122,14 @@ def test_derived_paths_are_absolute_under_root() -> None:
     assert cfg.warehouse_path == PROJECT_ROOT / "data" / "warehouse.duckdb"
     assert cfg.models_dir == PROJECT_ROOT / "models"
     assert cfg.reports_dir == PROJECT_ROOT / "reports"
+
+
+def test_inconsistent_alert_rate_band_rejected(tmp_path: Path) -> None:
+    original = DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")
+    bad = original.replace("alert_rate_min: 0.001", "alert_rate_min: 0.5")
+    assert bad != original
+    path = tmp_path / "config" / "default.yaml"
+    path.parent.mkdir()
+    path.write_text(bad, encoding="utf-8")
+    with pytest.raises(ConfigError, match="alert_rate_min must be < alert_rate_max"):
+        load_config(path, env={})

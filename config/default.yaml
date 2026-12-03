@@ -49,6 +49,10 @@ drift:
 # Release gate
 release:
   parity_sample_size: 500        # validation rows compared between batch and online feature paths
+  distribution_sample_size: 2000 # validation rows run through the online path for the PSI check
+  pr_auc_tolerance: 0.0          # candidate PR-AUC may be this much below the champion's
+  alert_rate_min: 0.001          # share of validation rows flagged must stay inside this band
+  alert_rate_max: 0.20
 
 # Agent (opt-in)
 anthropic_api_key: null

@@ -119,6 +119,16 @@ class ReleaseConfig(_Section):
     """Settings of the release gate (`make validate`)."""
 
     parity_sample_size: int = Field(gt=0)
+    distribution_sample_size: int = Field(gt=0)
+    pr_auc_tolerance: float = Field(ge=0)
+    alert_rate_min: float = Field(ge=0, le=1)
+    alert_rate_max: float = Field(gt=0, le=1)
+
+    @model_validator(mode="after")
+    def _alert_band_ordered(self) -> ReleaseConfig:
+        if self.alert_rate_min >= self.alert_rate_max:
+            raise ValueError("alert_rate_min must be < alert_rate_max")
+        return self
 
 
 class PathsConfig(_Section):
