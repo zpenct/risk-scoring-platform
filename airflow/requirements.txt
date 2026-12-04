@@ -1,0 +1,6 @@
+# Packages for Airflow's own Python environment, installed with the official constraints file
+# (see airflow/Dockerfile). Only what `riskplat.config` needs when a DAG file is parsed.
+# Task code runs in a separate virtualenv with the full riskplat dependencies (pyproject.toml).
+pydantic
+python-dotenv
+PyYAML

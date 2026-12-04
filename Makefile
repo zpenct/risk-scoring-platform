@@ -47,10 +47,10 @@ release:
 	@$(call not_implemented,5)
 
 up:
-	@$(call not_implemented,3)
+	docker compose up -d --build --wait
 
 down:
-	@$(call not_implemented,3)
+	docker compose down
 
 backfill:
 	@$(call not_implemented,3)
