@@ -53,7 +53,7 @@ down:
 	docker compose down
 
 backfill:
-	@$(call not_implemented,3)
+	$(PY) -m riskplat.batch.backfill
 
 serve:
 	@$(call not_implemented,4)

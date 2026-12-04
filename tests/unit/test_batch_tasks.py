@@ -1,7 +1,6 @@
 """Batch task functions: chain output, idempotency, and quality checks on bad data."""
 
 from datetime import date
-from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -11,7 +10,6 @@ from riskplat.batch import run as batch_run
 from riskplat.batch import tasks
 from riskplat.batch.tasks import BatchError, NoDataError, QualityError
 from riskplat.config import Config
-from riskplat.data.synthetic import OUTPUT_FILENAME, write_parquet
 from riskplat.features import MODEL_FEATURES, compute_features
 from riskplat.warehouse.base import PREDICTIONS_DAILY
 from riskplat.warehouse.duckdb_wh import DuckDBWarehouse
@@ -22,12 +20,8 @@ OTHER_DAY = date(2017, 12, 18)  # day_index 17
 
 
 @pytest.fixture
-def cfg(small_world: SmallWorld, tmp_path: Path) -> Config:
-    """Own data, processed and warehouse folders per test; shares the trained models read-only."""
-    paths = small_world.cfg.paths.model_copy(update={"models": str(small_world.models_dir)})
-    config = small_world.cfg.model_copy(update={"root": tmp_path, "paths": paths})
-    write_parquet(small_world.raw, config.synthetic_dir / OUTPUT_FILENAME)
-    return config
+def cfg(batch_cfg: Config) -> Config:
+    return batch_cfg
 
 
 def run_chain(cfg: Config, day: date = DAY) -> dict:

@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from riskplat.config import Config, SplitsConfig, load_config
-from riskplat.data.synthetic import generate
+from riskplat.data.synthetic import OUTPUT_FILENAME, generate, write_parquet
 from riskplat.features import compute_features
 from riskplat.models.train import train_all
 from riskplat.release.gate import GateContext
@@ -60,3 +60,15 @@ def make_ctx(small_world: SmallWorld) -> Callable[..., GateContext]:
         )
 
     return build
+
+
+@pytest.fixture
+def batch_cfg(small_world: SmallWorld, tmp_path: Path) -> Config:
+    """Config with its own data, processed and warehouse folders; shares the trained models.
+
+    The models folder is only read, so tests must not change ``CURRENT`` or the model files.
+    """
+    paths = small_world.cfg.paths.model_copy(update={"models": str(small_world.models_dir)})
+    config = small_world.cfg.model_copy(update={"root": tmp_path, "paths": paths})
+    write_parquet(small_world.raw, config.synthetic_dir / OUTPUT_FILENAME)
+    return config
