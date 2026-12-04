@@ -16,7 +16,7 @@ PY := $(if $(wildcard $(VENV_PY)),$(VENV_PY),python)
 not_implemented = $(PY) -c "import sys; print('not implemented yet (phase $(1))'); sys.exit(1)"
 
 .PHONY: setup lint test data-synth data-check train validate release up down backfill serve \
-	loadtest drift mcp agent agent-eval demo
+	loadtest drift mcp agent agent-eval demo bq-check
 
 # Creates .venv only if it does not exist (Windows refuses to overwrite a running python.exe).
 setup:
@@ -54,6 +54,9 @@ down:
 
 backfill:
 	$(PY) -m riskplat.batch.backfill
+
+bq-check:
+	$(PY) -m riskplat.warehouse.bq_check
 
 serve:
 	@$(call not_implemented,4)

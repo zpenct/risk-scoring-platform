@@ -24,10 +24,11 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      # Extras (serving, bigquery, agent, loadtest) are added here when code needs them.
+      # Extras (serving, agent, loadtest) are added here when code needs them. The bigquery
+      # extra only runs the mocked unit tests (no network, no credentials).
       # A Redis service container is added in Phase 4. No secrets or cloud access needed.
       - name: Install
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev,bigquery]"
 
       - name: Lint
         run: ruff check .
