@@ -14,8 +14,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Annotated, Any, Literal
 
+import numpy as np
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from riskplat.data import schema
 
@@ -88,12 +89,29 @@ class ScoreRequest(BaseModel):
     d15: _OptionalDelta = None
     device_type: _OptionalText = None
 
+    _frame: pd.DataFrame | None = PrivateAttr(default=None)
+
     def to_frame(self) -> pd.DataFrame:
-        """One-row DataFrame with the schema column names and dtypes (missing values are NaN)."""
-        values = self.model_dump()
-        row = {column: values[field] for field, column in FIELD_TO_COLUMN.items()}
-        frame = pd.DataFrame([row])
-        return frame.astype({column: schema.DTYPES[column] for column in frame.columns})
+        """One-row DataFrame with the schema column names and dtypes (missing values are NaN).
+
+        Built once per request and reused (building it takes about 1 ms). Callers must not modify
+        it; ``compute_features`` copies what it needs.
+        """
+        if self._frame is None:
+            values = self.model_dump()
+            columns: dict[str, Any] = {}
+            for field, column in FIELD_TO_COLUMN.items():
+                dtype, value = schema.DTYPES[column], values[field]
+                if dtype == "str":
+                    columns[column] = pd.Series([value], dtype="str")
+                elif dtype == "int64":
+                    columns[column] = np.array([value], dtype="int64")
+                else:
+                    columns[column] = np.array(
+                        [np.nan if value is None else value], dtype="float64"
+                    )
+            self._frame = pd.DataFrame(columns)
+        return self._frame
 
 
 class ScoreResponse(BaseModel):

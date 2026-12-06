@@ -82,3 +82,13 @@ def fake_redis() -> Iterator[Any]:
     client = fakeredis.FakeRedis(server=fakeredis.FakeServer(), decode_responses=True)
     yield client
     client.close()
+
+
+@pytest.fixture
+def redis_guard() -> Iterator[Any]:
+    """The Redis deadline/circuit guard with a generous deadline (nothing is slow in tests)."""
+    from riskplat.serving.redis_io import RedisGuard
+
+    guard = RedisGuard(timeout_s=1.0)
+    yield guard
+    guard.close()

@@ -181,9 +181,9 @@ def test_enabled_cache_reads_then_writes_score_key(
 # Unit behaviour of ScoreCache
 
 
-def test_unreadable_entry_is_a_miss_and_is_overwritten(fake_redis: Any) -> None:
+def test_unreadable_entry_is_a_miss_and_is_overwritten(fake_redis: Any, redis_guard: Any) -> None:
     cache = ScoreCache(fake_redis, enabled=True, ttl_seconds=60)
-    state = RequestState()
+    state = RequestState(redis_guard)
     fake_redis.set("score:v1:abc", "not json")
     assert cache.get("score:v1:abc", state) is None
     fake_redis.set("score:v1:abc", json.dumps({"unexpected": 1}))
@@ -193,11 +193,11 @@ def test_unreadable_entry_is_a_miss_and_is_overwritten(fake_redis: Any) -> None:
     assert state.degraded is False
 
 
-def test_entry_expires_after_ttl(fake_redis: Any) -> None:
+def test_entry_expires_after_ttl(fake_redis: Any, redis_guard: Any) -> None:
     cache = ScoreCache(fake_redis, enabled=True, ttl_seconds=5)
-    cache.set("score:v1:k", CachedScore(0.5, "block", "v1"), RequestState())
+    cache.set("score:v1:k", CachedScore(0.5, "block", "v1"), RequestState(redis_guard))
     assert 0 < fake_redis.ttl("score:v1:k") <= 5
     fake_redis.expire("score:v1:k", 1)
     fake_redis.pexpire("score:v1:k", 1)
     time.sleep(0.05)
-    assert cache.get("score:v1:k", RequestState()) is None
+    assert cache.get("score:v1:k", RequestState(redis_guard)) is None

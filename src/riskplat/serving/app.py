@@ -15,8 +15,8 @@ from fastapi.responses import JSONResponse
 
 from riskplat.config import Config, load_config
 from riskplat.serving.cache import ScoreCache
-from riskplat.serving.history import HistoryStore, InMemoryHistory
-from riskplat.serving.redis_io import make_redis_client
+from riskplat.serving.history import HistoryStore, RedisHistory
+from riskplat.serving.redis_io import RedisGuard, make_redis_client
 from riskplat.serving.schemas import ScoreRequest, ScoreResponse
 from riskplat.serving.scorer import ModelUnavailableError, Scorer
 from riskplat.serving.service import InferenceTimeoutError, ScoringService
@@ -30,10 +30,12 @@ def create_app(
     scorer: Scorer | None = None,
     history: HistoryStore | None = None,
     redis_client: Any | None = None,
+    redis_guard: RedisGuard | None = None,
 ) -> FastAPI:
-    """Build the app. ``scorer``, ``history`` and ``redis_client`` can be injected (tests); by
-    default the model in ``models/CURRENT`` is loaded at startup and Redis is ``REDIS_URL``. If no
-    model can be loaded the app still starts and answers 503 on ``/score`` and ``/readyz``.
+    """Build the app. ``scorer``, ``history``, ``redis_client`` and ``redis_guard`` can be
+    injected (tests). By default the model in ``models/CURRENT`` is loaded at startup and Redis
+    is ``REDIS_URL``. If no model can be loaded the app still starts and answers 503 on
+    ``/score`` and ``/readyz``.
     """
     config = cfg if cfg is not None else load_config()
 
@@ -50,7 +52,12 @@ def create_app(
             client, enabled=config.cache_enabled, ttl_seconds=config.cache_ttl_seconds
         )
         service = ScoringService(
-            config, loaded, history if history is not None else InMemoryHistory(), cache
+            config,
+            loaded,
+            history if history is not None else RedisHistory(client),
+            cache,
+            redis_client=client,
+            redis_guard=redis_guard,
         )
         app.state.service = service
         try:
@@ -83,11 +90,14 @@ def create_app(
         service: ScoringService = request.app.state.service
         if service.scorer is None:
             return JSONResponse(status_code=503, content={"status": "no_model"})
+        # Redis is reported, never required: the API answers (degraded) without it.
+        redis_up = service.redis_up()
         return JSONResponse(
             content={
                 "status": "ready",
                 "model_version": service.scorer.version,
                 "data_source": service.scorer.data_source,
+                "redis": None if redis_up is None else ("up" if redis_up else "down"),
             }
         )
 

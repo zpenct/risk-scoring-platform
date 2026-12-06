@@ -234,6 +234,18 @@ def test_api_replay_of_whole_cards_equals_batch(small_world: SmallWorld, fake_re
     assert set(MODEL_FEATURES) <= set(batch_features.columns)
 
 
+@pytest.mark.parametrize("position", [0, 100, 500, 1234])
+def test_request_frame_equals_the_dataset_row(small_world: SmallWorld, position: int) -> None:
+    """The one-row frame must look exactly like a row of the training table (columns, dtypes,
+    missing values), otherwise the shared feature code would see different input online."""
+    raw = small_world.raw
+    request = ScoreRequest.model_validate(payload_from_row(raw.iloc[position]))
+    frame = request.to_frame()
+    expected = raw.iloc[[position]][list(frame.columns)].reset_index(drop=True)
+    pd.testing.assert_frame_equal(frame, expected, check_dtype=True)
+    assert request.to_frame() is frame  # built once per request
+
+
 def test_service_scores_do_not_depend_on_other_requests(
     small_world: SmallWorld, fake_redis: Any
 ) -> None:
