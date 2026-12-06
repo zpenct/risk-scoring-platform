@@ -28,8 +28,16 @@ LAST_TEST_DATE = _cfg.start_date + timedelta(days=_cfg.splits.test_end)
 
 DEFAULT_ARGS = {"retries": 2, "retry_delay": timedelta(seconds=30)}
 
+# The task virtualenv has riskplat but neither Airflow nor pendulum (decision D26), so tell the
+# operator not to expect them. Without this it logs a traceback and a warning for every task.
+EXTERNAL_PYTHON = {
+    "python": RISKPLAT_PYTHON,
+    "expect_airflow": False,
+    "expect_pendulum": False,
+}
 
-@task.external_python(python=RISKPLAT_PYTHON)
+
+@task.external_python(**EXTERNAL_PYTHON)
 def build_features(score_date: str) -> str:
     from riskplat.batch import tasks
     from riskplat.config import load_config
@@ -37,7 +45,7 @@ def build_features(score_date: str) -> str:
     return str(tasks.build_features(score_date, load_config()))
 
 
-@task.external_python(python=RISKPLAT_PYTHON)
+@task.external_python(**EXTERNAL_PYTHON)
 def batch_predict(score_date: str) -> str:
     from riskplat.batch import tasks
     from riskplat.config import load_config
@@ -45,7 +53,7 @@ def batch_predict(score_date: str) -> str:
     return str(tasks.batch_predict(score_date, load_config()))
 
 
-@task.external_python(python=RISKPLAT_PYTHON)
+@task.external_python(**EXTERNAL_PYTHON)
 def publish_to_warehouse(score_date: str) -> dict:
     from riskplat.batch import tasks
     from riskplat.config import load_config
@@ -53,7 +61,7 @@ def publish_to_warehouse(score_date: str) -> dict:
     return tasks.publish_to_warehouse(score_date, load_config())
 
 
-@task.external_python(python=RISKPLAT_PYTHON)
+@task.external_python(**EXTERNAL_PYTHON)
 def quality_check(score_date: str) -> dict:
     from riskplat.batch import tasks
     from riskplat.config import load_config
