@@ -6,9 +6,10 @@ Endpoints: ``POST /score``, ``GET /healthz``, ``GET /readyz``. Interactive docs 
 from __future__ import annotations
 
 import gc
+import ipaddress
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -20,6 +21,7 @@ from riskplat.config import Config, load_config
 from riskplat.serving.cache import ScoreCache
 from riskplat.serving.history import HistoryStore, RedisHistory
 from riskplat.serving.redis_io import RedisGuard, make_redis_client
+from riskplat.serving.rollout import Rollout
 from riskplat.serving.schemas import ScoreRequest, ScoreResponse
 from riskplat.serving.scorer import ModelUnavailableError, Scorer
 from riskplat.serving.service import InferenceTimeoutError, ScoringService
@@ -45,6 +47,17 @@ def _log_request(request: Request, status: int, latency_ms: float) -> None:
     )
 
 
+def _is_local(host: str) -> bool:
+    """True for a loopback address (``127.0.0.1``, ``::1``, IPv4-mapped loopback)."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return address.is_loopback
+
+
 def configure_logging() -> None:
     """Print INFO logs of this package when nothing else has set logging up (``make serve``,
     the container). Does nothing under pytest or when the host application has handlers."""
@@ -62,25 +75,35 @@ def create_app(
     history: HistoryStore | None = None,
     redis_client: Any | None = None,
     redis_guard: RedisGuard | None = None,
+    rollout: Rollout | None = None,
+    config_loader: Callable[[], Config] | None = None,
 ) -> FastAPI:
-    """Build the app. ``scorer``, ``history``, ``redis_client`` and ``redis_guard`` can be
-    injected (tests). By default the model in ``models/CURRENT`` is loaded at startup and Redis
-    is ``REDIS_URL``. If no model can be loaded the app still starts and answers 503 on
-    ``/score`` and ``/readyz``.
+    """Build the app. ``scorer``, ``history``, ``redis_client``, ``redis_guard`` and ``rollout``
+    can be injected (tests). By default the stable model named in ``models/CURRENT`` is loaded at
+    startup and Redis is ``REDIS_URL``. If no model can be loaded the app still starts and
+    answers 503 on ``/score`` and ``/readyz`` until a reload finds one.
+
+    Hot reload (``riskplat.serving.rollout``): without an injected ``scorer`` or ``rollout`` the
+    app re-reads ``models/CURRENT`` and the ``rollout`` settings every ``RELOAD_SECONDS`` and on
+    ``POST /admin/reload``. The settings come from ``config_loader`` (``load_config`` when the
+    app builds its own config; with an explicit ``cfg`` they stay as given unless a loader is
+    passed). An injected ``scorer`` is pinned and never replaced.
     """
     configure_logging()
     config = cfg if cfg is not None else load_config()
+    if config_loader is None and cfg is None:
+        config_loader = load_config
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        loaded = scorer
-        if loaded is None:
-            try:
-                loaded = Scorer.load(config)
-            except ModelUnavailableError as exc:
-                logger.error("model_unavailable reason=%r", str(exc))
-        if loaded is not None:
-            loaded.warm_up()
+        active = rollout
+        if active is None:
+            if scorer is not None:
+                scorer.warm_up()
+                active = Rollout(config, pinned=scorer)
+            else:
+                active = Rollout(config, config_loader=config_loader)
+        active.start()  # loads and warms up the first models, then starts the reload thread
         # A full garbage collection scans every object, and with the model loaded one took about
         # 64 ms in the container (measured), pausing all requests. Objects that exist now live
         # for the whole process, so keep them out of the scans (the next one then takes ~0 ms).
@@ -92,11 +115,12 @@ def create_app(
         )
         service = ScoringService(
             config,
-            loaded,
+            None,
             history if history is not None else RedisHistory(client),
             cache,
             redis_client=client,
             redis_guard=redis_guard,
+            rollout=active,
         )
         app.state.service = service
         # Open the first Redis connection now, so the first request does not pay for it.
@@ -146,6 +170,23 @@ def create_app(
         """Counters and latency percentiles of ``POST /score`` since the process started."""
         return request.app.state.service.metrics.snapshot()
 
+    @app.post("/admin/reload")
+    def admin_reload(request: Request) -> JSONResponse:
+        """Re-read ``models/CURRENT`` and the rollout settings now. Localhost only."""
+        host = request.client.host if request.client else ""
+        if not _is_local(host):
+            logger.warning("admin_reload_refused client=%s", host)
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "POST /admin/reload is allowed from localhost only"},
+            )
+        service: ScoringService = request.app.state.service
+        changed = service.rollout.reload()
+        state = service.rollout.state
+        if state is None:
+            return JSONResponse(status_code=503, content={"status": "no_model", "changed": changed})
+        return JSONResponse(content={"status": "ok", "changed": changed, **state.describe()})
+
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
@@ -153,16 +194,18 @@ def create_app(
     @app.get("/readyz")
     def readyz(request: Request) -> JSONResponse:
         service: ScoringService = request.app.state.service
-        if service.scorer is None:
+        rollout_state = service.rollout.state  # one read, so the fields below agree
+        if rollout_state is None:
             return JSONResponse(status_code=503, content={"status": "no_model"})
         # Redis is reported, never required: the API answers (degraded) without it.
         redis_up = service.redis_up()
         return JSONResponse(
             content={
                 "status": "ready",
-                "model_version": service.scorer.version,
-                "data_source": service.scorer.data_source,
+                "model_version": rollout_state.stable.version,
+                "data_source": rollout_state.stable.data_source,
                 "redis": None if redis_up is None else ("up" if redis_up else "down"),
+                "rollout": rollout_state.describe(),
             }
         )
 

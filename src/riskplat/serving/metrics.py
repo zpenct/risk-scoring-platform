@@ -35,6 +35,10 @@ class Metrics:
         self._cache_hits = 0
         self._cache_misses = 0
         self._degraded = 0
+        self._by_version: dict[str, dict[str, int]] = {}
+        self._shadow_logged = 0
+        self._shadow_failed = 0
+        self._shadow_dropped = 0
 
     def record_request(self, status: int, latency_ms: float) -> None:
         """One finished HTTP request to ``/score``."""
@@ -44,7 +48,15 @@ class Metrics:
             if not 200 <= status < 300:
                 self._errors[status] += 1
 
-    def record_scored(self, *, cache_lookup: bool, cached: bool, degraded: bool) -> None:
+    def record_scored(
+        self,
+        *,
+        cache_lookup: bool,
+        cached: bool,
+        degraded: bool,
+        model_version: str | None = None,
+        blocked: bool = False,
+    ) -> None:
         """One request that produced a score."""
         with self._lock:
             self._scored += 1
@@ -55,6 +67,26 @@ class Metrics:
                     self._cache_misses += 1
             if degraded:
                 self._degraded += 1
+            if model_version is not None:
+                per_version = self._by_version.setdefault(
+                    model_version, {"scored": 0, "blocked": 0, "degraded": 0}
+                )
+                per_version["scored"] += 1
+                per_version["blocked"] += int(blocked)
+                per_version["degraded"] += int(degraded)
+
+    def record_shadow(self, *, logged: bool) -> None:
+        """One shadow comparison finished (``logged``) or could not be written."""
+        with self._lock:
+            if logged:
+                self._shadow_logged += 1
+            else:
+                self._shadow_failed += 1
+
+    def record_shadow_dropped(self) -> None:
+        """A shadow comparison was skipped because too many were waiting."""
+        with self._lock:
+            self._shadow_dropped += 1
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -75,4 +107,10 @@ class Metrics:
                 "degraded_requests": self._degraded,
                 "latency_ms": latency,
                 "latency_window": self._latency_window,
+                "by_model_version": {k: dict(v) for k, v in sorted(self._by_version.items())},
+                "shadow": {
+                    "logged": self._shadow_logged,
+                    "failed": self._shadow_failed,
+                    "dropped": self._shadow_dropped,
+                },
             }

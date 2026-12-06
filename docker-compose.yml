@@ -87,6 +87,8 @@ services:
       - ./src:/opt/riskplat/src:ro
       - ./config:/opt/riskplat/config:ro
       - ./models:/opt/riskplat/models:ro
+      # Shadow mode appends its comparison log here (the only place the API writes to).
+      - ./reports/shadow:/opt/riskplat/reports/shadow
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:

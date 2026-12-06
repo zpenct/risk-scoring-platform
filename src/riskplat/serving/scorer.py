@@ -11,8 +11,8 @@ import logging
 from dataclasses import dataclass
 
 from riskplat.config import Config
-from riskplat.features import compute_features, make_card_uid
-from riskplat.features.build import History
+from riskplat.features import compute_features
+from riskplat.features.build import History, card_uid_of
 from riskplat.models.registry import ModelBundle, RegistryError, get_current, load_model
 from riskplat.serving.schemas import ScoreRequest
 
@@ -70,8 +70,8 @@ class Scorer:
 
     @staticmethod
     def card_uid(request: ScoreRequest) -> str:
-        """Key of the card in the history store (same function as the batch path)."""
-        return str(make_card_uid(request.to_frame()).iloc[0])
+        """Key of the card in the history store (same definition as the batch path)."""
+        return card_uid_of(request.card1, request.card2, request.card4, request.addr1)
 
     def warm_up(self) -> None:
         """Score one made-up transaction so the first real request does not pay for lazy
