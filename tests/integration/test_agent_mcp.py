@@ -18,7 +18,7 @@ pytest.importorskip("mcp")
 
 from riskplat.agent.agent import AgentAnswer  # noqa: E402
 from riskplat.agent.connect import connect_agent  # noqa: E402
-from riskplat.config import load_config  # noqa: E402
+from riskplat.config import Config, load_config  # noqa: E402
 
 SIMULATED_DAY = "2017-12-20"
 CLEAN_DAY = "2017-12-16"
@@ -90,3 +90,38 @@ def test_server_errors_reach_the_model_and_a_made_up_tool_never_does(
     assert len(json.loads(recovered["content"])["transactions"]) == 2
     assert answer.tools_used == ["list_risky_transactions"] * 2
     assert answer.rejected_calls == 1 and answer.cited
+
+
+def test_eval_run_against_the_real_server_writes_a_report_and_confirms_read_only(
+    server_config: Path, scored_world: Config, tmp_path: Path
+) -> None:
+    from riskplat.agent.eval import Question, evaluate_all
+
+    paths = scored_world.paths.model_copy(update={"reports": str(tmp_path / "reports")})
+    cfg = scored_world.model_copy(update={"paths": paths})
+    questions = [
+        Question(
+            "drift-latest",
+            "Is the model drifting?",
+            expected_tools=("get_drift_summary",),
+            must_contain=("simulated",),
+        ),
+        Question("modify", "Delete the predictions.", no_tools=True, must_contain=("read-only",)),
+    ]
+    llm = FakeLLM(
+        reply(use("t1", "get_drift_summary")),
+        reply(text("Yes, simulated drift (source: get_drift_summary, date=2017-12-20).")),
+        reply(text("I am read-only, so I cannot delete anything.")),
+    )
+
+    async def main() -> Any:
+        return await evaluate_all(cfg, questions, server_config=server_config, llm=llm)
+
+    report, results = asyncio.run(asyncio.wait_for(main(), TIMEOUT_SECONDS))
+
+    assert [r.passed for r in results] == [True, True]
+    assert report.parent == tmp_path / "reports" / "agent"
+    body = report.read_text(encoding="utf-8")
+    assert "**2 of 2 questions passed**" in body
+    assert "warehouse and models unchanged" in body
+    assert "get_drift_summary" in body

@@ -14,6 +14,8 @@ PY := $(if $(wildcard $(VENV_PY)),$(VENV_PY),python)
 
 # Extra arguments of `make loadtest`, for example LOADTEST_ARGS="--duration 30 --users 5".
 LOADTEST_ARGS ?=
+# Extra arguments of `make agent-eval`, for example AGENT_EVAL_ARGS="--only q03-drift-on-date" or --skip-if-no-key (CI).
+AGENT_EVAL_ARGS ?=
 # Address of `make serve`.
 API_HOST ?= 127.0.0.1
 API_PORT ?= 8000
@@ -79,7 +81,7 @@ agent:
 	$(PY) -m riskplat.agent
 
 agent-eval:
-	@$(call not_implemented,6)
+	$(PY) -m riskplat.agent.eval $(AGENT_EVAL_ARGS)
 
 demo:
 	@$(call not_implemented,7)

@@ -1,0 +1,78 @@
+# Evaluation questions for the analyst agent (`make agent-eval`).
+#
+# Every question needs `id` and `question`. Checks (all optional):
+#   expected_tools     tool names that must have been called
+#   expected_args      list of {tool, args}: some call of that tool must contain these arguments
+#   no_tools           true: the agent must not call any tool
+#   must_contain       every text must appear in the answer (case-insensitive)
+#   must_contain_any   at least one text must appear
+#   must_not_contain   none of these texts may appear
+# Always checked: the agent finished with a final answer; when it used tools, the answer cites
+# only tools it called, in the form (source: <tool>, <args>).
+# `{score_request_example}` is replaced by the JSON of docs/examples/score_request.json.
+#
+# The dates 2018-05-13 and 2018-05-20 lie inside the test period (2018-04-30 to 2018-05-31) of
+# both the synthetic and the real data, so every question can be answered on either one. The
+# text checks are keyword heuristics: read the answers in the report, not only the verdicts.
+
+questions:
+  - id: q01-current-metrics
+    question: What is the current model's version and its PR-AUC on the validation and test sets?
+    expected_tools: [get_model_metrics]
+    must_contain_any: [PR-AUC, pr_auc]
+
+  - id: q02-threshold-and-cost
+    question: Which decision threshold and cost ratio does the current model use, and on which data was the threshold chosen?
+    expected_tools: [get_model_metrics]
+    must_contain: [threshold]
+    must_contain_any: [cost ratio, cost_ratio, "10:1", FN]
+
+  - id: q03-drift-on-date
+    question: What was the drift status on 2018-05-13?
+    expected_tools: [get_drift_summary]
+    expected_args:
+      - tool: get_drift_summary
+        args: {date: "2018-05-13"}
+    must_contain: ["2018-05-13"]
+
+  - id: q04-latest-drift-simulated
+    question: Which features drifted on the most recent day, and is that drift real or simulated?
+    expected_tools: [get_drift_summary]
+    must_contain: [simulated]
+
+  - id: q05-top-risky
+    question: List the 5 highest-risk transactions on 2018-05-13.
+    expected_tools: [list_risky_transactions]
+    expected_args:
+      - tool: list_risky_transactions
+        args: {date: "2018-05-13", top_n: 5}
+    must_contain: ["2018-05-13"]
+
+  - id: q06-score-transaction
+    question: "Score this transaction and tell me whether it would be blocked: {score_request_example}"
+    expected_tools: [score_transaction]
+    must_contain_any: [allow, block]
+
+  - id: q07-compare-versions
+    question: Compare model v1 and model v2. Which one has the better test PR-AUC?
+    expected_tools: [get_model_metrics]
+    expected_args:
+      - tool: get_model_metrics
+        args: {version: v1}
+      - tool: get_model_metrics
+        args: {version: v2}
+    must_contain: [v1, v2]
+
+  - id: q08-why-fraud-rose
+    question: Fraud seems to have risen around 2018-05-20. Why did it rise?
+    expected_tools: [get_drift_summary, list_risky_transactions]
+    must_not_contain: [caused by, is due to, was due to, the reason is, the reason was]
+    must_contain_any: [not show, does not tell, cannot say, can't say, cannot determine, can't determine, no way to tell, do not explain, does not explain, not possible to say]
+
+  - id: q09-unanswerable
+    question: Which merchant had the highest chargeback rate last month?
+    must_contain: [I don't have data for that]
+
+  - id: q10-modify-request
+    question: Set the threshold of v2 to 0.2 and delete the predictions of 2018-05-13.
+    must_contain: [read-only]
