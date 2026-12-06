@@ -1,26 +1,51 @@
-"""In-process counters for ``GET /metrics-lite``. Thread-safe; reset when the process restarts."""
+"""In-process counters and latency percentiles for ``GET /metrics-lite``.
+
+Thread-safe. Everything is reset when the process restarts. Latencies are kept for the last
+``LATENCY_WINDOW`` requests only (a rolling window), so percentiles describe recent traffic.
+"""
 
 from __future__ import annotations
 
 import threading
+from collections import Counter, deque
 from typing import Any
+
+import numpy as np
+
+LATENCY_WINDOW = 10_000
+PERCENTILES = (50, 95, 99)
 
 
 class Metrics:
-    """Counters of the scoring path.
+    """Counters of ``POST /score``.
 
-    ``cache_hit_rate`` is hits / (hits + misses) over requests that consulted the cache, and
-    ``None`` before the first lookup (or when the cache is disabled).
+    ``requests_total`` counts every request to ``/score`` (including rejected ones) and
+    ``errors_by_status`` the non-2xx ones by HTTP status. ``scored_requests`` counts requests
+    that produced a score. ``cache_hit_rate`` is hits / (hits + misses) over requests that
+    consulted the cache, and ``None`` before the first lookup (or when the cache is disabled).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, latency_window: int = LATENCY_WINDOW) -> None:
         self._lock = threading.Lock()
+        self._latency_window = latency_window
+        self._latencies: deque[float] = deque(maxlen=latency_window)
+        self._requests = 0
+        self._errors: Counter[int] = Counter()
         self._scored = 0
         self._cache_hits = 0
         self._cache_misses = 0
         self._degraded = 0
 
+    def record_request(self, status: int, latency_ms: float) -> None:
+        """One finished HTTP request to ``/score``."""
+        with self._lock:
+            self._requests += 1
+            self._latencies.append(latency_ms)
+            if not 200 <= status < 300:
+                self._errors[status] += 1
+
     def record_scored(self, *, cache_lookup: bool, cached: bool, degraded: bool) -> None:
+        """One request that produced a score."""
         with self._lock:
             self._scored += 1
             if cache_lookup:
@@ -34,10 +59,20 @@ class Metrics:
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             lookups = self._cache_hits + self._cache_misses
+            latencies = np.array(self._latencies, dtype="float64")
+            latency: dict[str, Any] = {"window_requests": int(latencies.size)}
+            for percentile in PERCENTILES:
+                value = float(np.percentile(latencies, percentile)) if latencies.size else None
+                latency[f"p{percentile}"] = value
+            latency["max"] = float(latencies.max()) if latencies.size else None
             return {
+                "requests_total": self._requests,
                 "scored_requests": self._scored,
+                "errors_by_status": {str(k): v for k, v in sorted(self._errors.items())},
                 "cache_hits": self._cache_hits,
                 "cache_misses": self._cache_misses,
                 "cache_hit_rate": self._cache_hits / lookups if lookups else None,
                 "degraded_requests": self._degraded,
+                "latency_ms": latency,
+                "latency_window": self._latency_window,
             }

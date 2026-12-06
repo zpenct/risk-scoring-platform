@@ -246,6 +246,11 @@ def test_request_frame_equals_the_dataset_row(small_world: SmallWorld, position:
     assert request.to_frame() is frame  # built once per request
 
 
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_warm_up_runs_for_every_model_type(small_world: SmallWorld, version: str) -> None:
+    Scorer.load(small_world.cfg, version).warm_up()
+
+
 def test_service_scores_do_not_depend_on_other_requests(
     small_world: SmallWorld, fake_redis: Any
 ) -> None:

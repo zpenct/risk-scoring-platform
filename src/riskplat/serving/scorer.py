@@ -73,6 +73,21 @@ class Scorer:
         """Key of the card in the history store (same function as the batch path)."""
         return str(make_card_uid(request.to_frame()).iloc[0])
 
+    def warm_up(self) -> None:
+        """Score one made-up transaction so the first real request does not pay for lazy
+        initialisation (measured: the first request took about 150 ms, later ones about 10 ms)."""
+        counts = dict.fromkeys(("c1", "c2", "c4", "c5", "c6", "c7", "c8", "c9", "c10"), 0.0)
+        counts.update(dict.fromkeys(("c11", "c12", "c13", "c14"), 0.0))
+        request = ScoreRequest(
+            transaction_id=0,
+            transaction_dt=0,
+            transaction_amt=1.0,
+            product_cd="W",
+            card1=0,
+            **counts,
+        )
+        Scorer.score(self, request, {})  # the class method, not an instance override
+
     def score(self, request: ScoreRequest, history: History) -> ScoreResult:
         """Score one transaction. ``history`` maps ``card_uid`` to earlier ``(ts, amount)``."""
         features = compute_features(request.to_frame(), history)
