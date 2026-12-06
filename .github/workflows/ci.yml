@@ -28,7 +28,7 @@ jobs:
       # runs the mocked unit tests (no network, no credentials). The serving tests use fakeredis,
       # so no Redis service container is needed. No secrets or cloud access needed.
       - name: Install
-        run: pip install -e ".[dev,bigquery,serving]"
+        run: pip install -e ".[dev,bigquery,serving,agent]"
 
       - name: Lint
         run: ruff check .

@@ -20,9 +20,7 @@ import pytest
 from tests.conftest import SmallWorld, small_config
 
 from riskplat.batch import tasks
-from riskplat.batch.backfill import date_range, run_backfill
 from riskplat.config import Config
-from riskplat.data.synthetic import OUTPUT_FILENAME, write_parquet
 from riskplat.drift import monitor
 from riskplat.mcp_server.tools import MAX_TOP_N, TOOL_NAMES, AnalystTools, is_error
 from riskplat.models.registry import read_metadata
@@ -31,21 +29,13 @@ from riskplat.serving.scorer import Scorer
 from riskplat.warehouse import WarehouseError
 from riskplat.warehouse.duckdb_wh import DuckDBWarehouse
 
-TEST_DAYS = date_range(date(2017, 12, 16), date(2017, 12, 20))
 CLEAN_DAY = "2017-12-16"
 SIMULATED_DAY = "2017-12-20"
 
 
 @pytest.fixture(scope="module")
-def world(small_world: SmallWorld, tmp_path_factory: pytest.TempPathFactory) -> Config:
-    root = tmp_path_factory.mktemp("mcp_world")
-    paths = small_world.cfg.paths.model_copy(update={"models": str(small_world.models_dir)})
-    drift = small_world.cfg.drift.model_copy(update={"simulate": True, "simulate_last_days": 2})
-    cfg = small_world.cfg.model_copy(update={"root": root, "paths": paths, "drift": drift})
-    write_parquet(small_world.raw, cfg.synthetic_dir / OUTPUT_FILENAME)
-    assert run_backfill(TEST_DAYS, cfg, retry_delay_seconds=0).ok
-    assert monitor.run_all(cfg) == {}
-    return cfg
+def world(scored_world: Config) -> Config:
+    return scored_world
 
 
 @pytest.fixture

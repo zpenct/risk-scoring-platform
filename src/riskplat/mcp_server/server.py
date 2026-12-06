@@ -8,6 +8,7 @@ with ``isError`` set and the structured error object (see ``tools.py``) as its c
 
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 import sys
@@ -17,7 +18,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 
-from riskplat.config import Config, ConfigError
+from riskplat.config import Config, ConfigError, load_config
 from riskplat.mcp_server.tools import DEFAULT_TOP_N, MAX_TOP_N, AnalystTools, is_error
 from riskplat.serving.schemas import ScoreRequest
 
@@ -151,12 +152,19 @@ def build_server(cfg: Config | None = None, tools: AnalystTools | None = None) -
     return server
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run the read-only analyst MCP server (stdio).")
+    parser.add_argument(
+        "--config",
+        help="config YAML (default: config/default.yaml); paths are relative to the "
+        "folder above it",
+    )
+    args = parser.parse_args(argv)
     logging.basicConfig(
         stream=sys.stderr, level=logging.INFO, format="%(levelname)s %(name)s %(message)s"
     )
     try:
-        server = build_server()
+        server = build_server(load_config(args.config))
     except ConfigError as exc:
         logger.error("mcp_server_config_error reason=%s", exc)
         return 1

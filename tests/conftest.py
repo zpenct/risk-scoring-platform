@@ -2,14 +2,17 @@
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import pytest
 
+from riskplat.batch.backfill import date_range, run_backfill
 from riskplat.config import Config, SplitsConfig, load_config
 from riskplat.data.synthetic import OUTPUT_FILENAME, generate, write_parquet
+from riskplat.drift import monitor
 from riskplat.features import compute_features
 from riskplat.models.train import train_all
 from riskplat.release.gate import GateContext
@@ -40,6 +43,27 @@ def small_world(tmp_path_factory: pytest.TempPathFactory) -> SmallWorld:
     raw = generate(n_days=20, rows_per_day=300, seed=4)
     train_all(cfg, raw=raw)
     return SmallWorld(cfg=cfg, raw=raw, models_dir=cfg.models_dir)
+
+
+SMALL_TEST_DAYS = date_range(date(2017, 12, 16), date(2017, 12, 20))
+
+
+@pytest.fixture(scope="session")
+def scored_world(small_world: SmallWorld, tmp_path_factory: pytest.TempPathFactory) -> Config:
+    """``small_world`` scored with its current model (v1) over the test days 2017-12-16 to
+    2017-12-20 and monitored for drift, with simulated drift on the last two days.
+
+    It has its own data and warehouse folders and only reads the shared models folder, so tests
+    must not change the models.
+    """
+    root = tmp_path_factory.mktemp("scored_world")
+    paths = small_world.cfg.paths.model_copy(update={"models": str(small_world.models_dir)})
+    drift = small_world.cfg.drift.model_copy(update={"simulate": True, "simulate_last_days": 2})
+    cfg = small_world.cfg.model_copy(update={"root": root, "paths": paths, "drift": drift})
+    write_parquet(small_world.raw, cfg.synthetic_dir / OUTPUT_FILENAME)
+    assert run_backfill(SMALL_TEST_DAYS, cfg, retry_delay_seconds=0).ok
+    assert monitor.run_all(cfg) == {}
+    return cfg
 
 
 @pytest.fixture
