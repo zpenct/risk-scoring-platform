@@ -6,8 +6,9 @@ Each function takes an explicit ``score_date`` and is safe to run twice: files a
 Chain: ``build_features`` -> ``batch_predict`` -> ``publish_to_warehouse`` -> ``quality_check``.
 
 Intermediate files live in ``data/processed/date=YYYY-MM-DD/``:
-``features.parquet`` (columns of ``features_daily``) and ``predictions.parquet`` (columns of
-``predictions_daily``).
+``features.parquet`` (columns of ``features_daily``), ``predictions.parquet`` (columns of
+``predictions_daily``) and ``simulation.json`` (whether simulated drift was injected into the
+date, see ``riskplat.drift.simulate``). The drift monitor adds ``drift.parquet``.
 
 Features are computed by the shared ``riskplat.features`` module. The day's transactions are
 computed together with the earlier days that can still affect them (the longest feature window,
@@ -31,6 +32,7 @@ from riskplat.calendar import SECONDS_PER_DAY, day_index_for_date
 from riskplat.config import Config
 from riskplat.data import schema
 from riskplat.data.ingest import load_transactions
+from riskplat.drift.simulate import SIMULATED_COLUMN, inject_from_config
 from riskplat.features import MODEL_FEATURES, compute_features
 from riskplat.features.build import MEAN_WINDOW_SECONDS
 from riskplat.models.registry import ModelBundle, get_current, load_model
@@ -123,8 +125,34 @@ def read_parquet(path: Path, producer: str) -> pd.DataFrame:
 
 
 def load_raw(cfg: Config, raw: pd.DataFrame | None) -> pd.DataFrame:
-    """The transactions to work on: ``raw`` if given, else the configured data source."""
-    return load_transactions(cfg) if raw is None else raw
+    """The transactions to work on: ``raw`` if given, else the configured data source.
+
+    With ``SIMULATE_DRIFT=true`` the last days of the test period are changed on purpose and
+    marked in a ``simulated`` column (``riskplat.drift.simulate``). Data that already has the
+    column is not changed again.
+    """
+    table = load_transactions(cfg) if raw is None else raw
+    return inject_from_config(table, cfg)
+
+
+def write_simulation_marker(cfg: Config, score_date: date | str, rows: pd.DataFrame) -> bool:
+    """Record whether the date's transactions contain simulated drift; return that flag.
+
+    Always rewritten, so a rerun with ``SIMULATE_DRIFT=false`` clears an old marker. The drift
+    monitor copies this flag into ``drift_daily.simulated``.
+    """
+    simulated_rows = int(rows[SIMULATED_COLUMN].sum()) if SIMULATED_COLUMN in rows.columns else 0
+    marker = {
+        "simulated": simulated_rows > 0,
+        "simulated_rows": simulated_rows,
+        "note": "simulated drift injected by riskplat.drift.simulate, not a change in the data",
+    }
+    path = simulation_path(cfg, score_date)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(json.dumps(marker, indent=2) + "\n", encoding="utf-8")
+    os.replace(temp, path)
+    return bool(marker["simulated"])
 
 
 def _day_bounds(score_date: date, cfg: Config) -> tuple[int, int]:
@@ -171,7 +199,10 @@ def build_features(score_date: date | str, cfg: Config, raw: pd.DataFrame | None
     out = out.reset_index(drop=True)
     path = features_path(cfg, day)
     write_parquet(out, path)
-    logger.info("batch_features_built date=%s rows=%d path=%s", day, len(out), path)
+    simulated = write_simulation_marker(cfg, day, rows)
+    logger.info(
+        "batch_features_built date=%s rows=%d simulated=%s path=%s", day, len(out), simulated, path
+    )
     return path
 
 
