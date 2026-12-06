@@ -49,6 +49,7 @@ NUMBER_TOLERANCE = 0.005  # relative difference at which two numbers count as th
 NUMBER_PATTERN = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?%?")
 DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
 VERSION_PATTERN = re.compile(r"\bv\d+\b", re.IGNORECASE)
+THOUSANDS_PATTERN = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")  # 83,571 -> 83571
 QUOTE_TRANSLATION = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"'})
 
 
@@ -191,7 +192,9 @@ def ungrounded_numbers(answer_text: str, tool_outputs: list[str]) -> list[str]:
     ranks). A rounded number (0.513 for 0.5126) is accepted. This is a hint for the human reader,
     not a verdict: a difference or a sum computed by the model also shows up here.
     """
-    cleaned = VERSION_PATTERN.sub(" ", DATE_PATTERN.sub(" ", answer_text))
+    cleaned = VERSION_PATTERN.sub(
+        " ", DATE_PATTERN.sub(" ", THOUSANDS_PATTERN.sub("", answer_text))
+    )
     available = [n for output in tool_outputs for n in _numbers(DATE_PATTERN.sub(" ", output))]
     suspicious = []
     for token in NUMBER_PATTERN.findall(cleaned):

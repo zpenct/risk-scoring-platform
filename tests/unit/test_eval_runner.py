@@ -202,6 +202,9 @@ def test_ungrounded_numbers_ignore_dates_versions_small_counts_and_rounding() ->
     assert ungrounded_numbers("PSI was 25.5% and the threshold 0.073.", outputs) == []
     assert ungrounded_numbers("PR-AUC was 0.61 and psi 0.255.", outputs) == ["0.61"]
     assert ungrounded_numbers("It rose by 1234 cases.", outputs) == ["1234"]
+    assert ungrounded_numbers("n=92,427 and 1,234 cases.", outputs) == [
+        "1234"
+    ]  # thousands separators
 
 
 # ----- running questions and the report
