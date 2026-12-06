@@ -17,6 +17,7 @@ whole history.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from datetime import UTC, date, datetime, timedelta
@@ -40,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 FEATURES_FILE = "features.parquet"
 PREDICTIONS_FILE = "predictions.parquet"
+SIMULATION_FILE = "simulation.json"
 FEATURES_TABLE = "features_daily"
 PREDICTIONS_TABLE = "predictions_daily"
 DECISION_BLOCK = "block"
@@ -84,6 +86,21 @@ def predictions_path(cfg: Config, score_date: date | str) -> Path:
     return partition_dir(cfg, score_date) / PREDICTIONS_FILE
 
 
+def simulation_path(cfg: Config, score_date: date | str) -> Path:
+    return partition_dir(cfg, score_date) / SIMULATION_FILE
+
+
+def read_simulated(cfg: Config, score_date: date | str) -> bool:
+    """True if ``build_features`` recorded simulated drift in this date's transactions.
+
+    A date without a marker (scored before drift simulation existed) was not simulated.
+    """
+    path = simulation_path(cfg, score_date)
+    if not path.is_file():
+        return False
+    return bool(json.loads(path.read_text(encoding="utf-8")).get("simulated", False))
+
+
 def scored_at_for(score_date: date) -> datetime:
     """Scoring timestamp of a run: ``score_date`` at 00:00 UTC (naive), so reruns are identical."""
     return datetime(score_date.year, score_date.month, score_date.day, tzinfo=UTC).replace(
@@ -91,7 +108,7 @@ def scored_at_for(score_date: date) -> datetime:
     )
 
 
-def _write_parquet(df: pd.DataFrame, path: Path) -> None:
+def write_parquet(df: pd.DataFrame, path: Path) -> None:
     """Replace ``path`` with ``df`` (write to a temporary file, then rename)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".tmp")
@@ -99,7 +116,7 @@ def _write_parquet(df: pd.DataFrame, path: Path) -> None:
     os.replace(temp, path)
 
 
-def _read_parquet(path: Path, producer: str) -> pd.DataFrame:
+def read_parquet(path: Path, producer: str) -> pd.DataFrame:
     if not path.is_file():
         raise BatchError(f"{path} does not exist. Run {producer} for this date first.")
     return pd.read_parquet(path)
@@ -153,7 +170,7 @@ def build_features(score_date: date | str, cfg: Config, raw: pd.DataFrame | None
     out.insert(0, "score_date", day)
     out = out.reset_index(drop=True)
     path = features_path(cfg, day)
-    _write_parquet(out, path)
+    write_parquet(out, path)
     logger.info("batch_features_built date=%s rows=%d path=%s", day, len(out), path)
     return path
 
@@ -173,7 +190,7 @@ def _load_bundle(cfg: Config) -> ModelBundle:
 def batch_predict(score_date: date | str, cfg: Config) -> Path:
     """Score ``features.parquet`` with the model in ``models/CURRENT``; write predictions."""
     day = as_date(score_date)
-    features = _read_parquet(features_path(cfg, day), "build_features")
+    features = read_parquet(features_path(cfg, day), "build_features")
     if features.empty:
         raise BatchError(f"{features_path(cfg, day)} has no rows")
     bundle = _load_bundle(cfg)
@@ -191,7 +208,7 @@ def batch_predict(score_date: date | str, cfg: Config) -> Path:
         }
     )
     path = predictions_path(cfg, day)
-    _write_parquet(out, path)
+    write_parquet(out, path)
     logger.info(
         "batch_predicted date=%s rows=%d model=%s threshold=%.4f blocked=%d",
         day,
@@ -211,8 +228,8 @@ def publish_to_warehouse(
     Returns the row count written per table.
     """
     day = as_date(score_date)
-    features = _read_parquet(features_path(cfg, day), "build_features")
-    predictions = _read_parquet(predictions_path(cfg, day), "batch_predict")
+    features = read_parquet(features_path(cfg, day), "build_features")
+    predictions = read_parquet(predictions_path(cfg, day), "batch_predict")
     wh = get_warehouse(cfg) if warehouse is None else warehouse
     counts = {
         FEATURES_TABLE: wh.write_partition(FEATURES_TABLE, day, features),
@@ -283,7 +300,7 @@ def quality_check(
     wh = get_warehouse(cfg) if warehouse is None else warehouse
     problems: list[str] = []
 
-    file_preds = _read_parquet(predictions_path(cfg, day), "batch_predict")
+    file_preds = read_parquet(predictions_path(cfg, day), "batch_predict")
     problems += _prediction_problems(file_preds, expected_ids, "predictions.parquet")
 
     published = pd.DataFrame()

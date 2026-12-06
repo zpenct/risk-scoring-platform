@@ -70,7 +70,7 @@ loadtest:
 	$(PY) loadtest/run.py $(LOADTEST_ARGS)
 
 drift:
-	@$(call not_implemented,5)
+	$(PY) -m riskplat.drift.monitor
 
 mcp:
 	@$(call not_implemented,6)
