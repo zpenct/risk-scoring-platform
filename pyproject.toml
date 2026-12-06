@@ -26,6 +26,7 @@ dev = [
     "pytest>=9.2,<10",
     "ruff>=0.17,<0.18",
     "matplotlib>=3.11,<4",
+    "fakeredis>=2.41,<3",
 ]
 serving = [
     "fastapi>=0.165,<1",

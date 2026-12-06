@@ -8,12 +8,15 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from riskplat.config import Config, load_config
+from riskplat.serving.cache import ScoreCache
 from riskplat.serving.history import HistoryStore, InMemoryHistory
+from riskplat.serving.redis_io import make_redis_client
 from riskplat.serving.schemas import ScoreRequest, ScoreResponse
 from riskplat.serving.scorer import ModelUnavailableError, Scorer
 from riskplat.serving.service import InferenceTimeoutError, ScoringService
@@ -26,10 +29,11 @@ def create_app(
     *,
     scorer: Scorer | None = None,
     history: HistoryStore | None = None,
+    redis_client: Any | None = None,
 ) -> FastAPI:
-    """Build the app. ``scorer`` and ``history`` can be injected (tests); by default the model
-    in ``models/CURRENT`` is loaded at startup. If no model can be loaded the app still starts
-    and answers 503 on ``/score`` and ``/readyz``.
+    """Build the app. ``scorer``, ``history`` and ``redis_client`` can be injected (tests); by
+    default the model in ``models/CURRENT`` is loaded at startup and Redis is ``REDIS_URL``. If no
+    model can be loaded the app still starts and answers 503 on ``/score`` and ``/readyz``.
     """
     config = cfg if cfg is not None else load_config()
 
@@ -41,8 +45,12 @@ def create_app(
                 loaded = Scorer.load(config)
             except ModelUnavailableError as exc:
                 logger.error("model_unavailable reason=%r", str(exc))
+        client = redis_client if redis_client is not None else make_redis_client(config)
+        cache = ScoreCache(
+            client, enabled=config.cache_enabled, ttl_seconds=config.cache_ttl_seconds
+        )
         service = ScoringService(
-            config, loaded, history if history is not None else InMemoryHistory()
+            config, loaded, history if history is not None else InMemoryHistory(), cache
         )
         app.state.service = service
         try:

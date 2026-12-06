@@ -16,7 +16,9 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 
 from riskplat.config import Config
+from riskplat.serving.cache import CachedScore, ScoreCache, cache_key
 from riskplat.serving.history import HistoryStore
+from riskplat.serving.redis_io import RequestState
 from riskplat.serving.schemas import ScoreRequest, ScoreResponse
 from riskplat.serving.scorer import ModelUnavailableError, Scorer, ScoreResult
 
@@ -35,10 +37,12 @@ class ScoringService:
         cfg: Config,
         scorer: Scorer | None,
         history: HistoryStore,
+        cache: ScoreCache,
     ) -> None:
         self.cfg = cfg
         self.scorer = scorer
         self.history = history
+        self.cache = cache
         self._pool = ThreadPoolExecutor(
             max_workers=INFERENCE_WORKERS, thread_name_prefix="inference"
         )
@@ -62,16 +66,33 @@ class ScoringService:
         scorer = self.scorer
         if scorer is None:
             raise ModelUnavailableError("No model is loaded. Run `make train` and restart the API.")
+        state = RequestState()
+        key = cache_key(scorer.version, request)
+        hit = self.cache.get(key, state)
+        if hit is not None:
+            return ScoreResponse(
+                transaction_id=request.transaction_id,
+                score=hit.score,
+                decision=hit.decision,  # type: ignore[arg-type]
+                model_version=hit.model_version,
+                cached=True,
+                degraded=False,
+            )
         card_uid = scorer.card_uid(request)
         result = self._infer(scorer, request, card_uid)
         self.history.append(
             card_uid, request.transaction_id, request.transaction_dt, request.transaction_amt
         )
+        # A degraded answer used fallback features, so it must not be served again from the cache.
+        if not state.degraded:
+            self.cache.set(
+                key, CachedScore(result.score, result.decision, result.model_version), state
+            )
         return ScoreResponse(
             transaction_id=result.transaction_id,
             score=result.score,
             decision=result.decision,  # type: ignore[arg-type]
             model_version=result.model_version,
             cached=False,
-            degraded=False,
+            degraded=state.degraded,
         )

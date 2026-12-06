@@ -1,8 +1,9 @@
 """Shared fixtures. Heavy ones are session-scoped so they are built once per test run."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -72,3 +73,12 @@ def batch_cfg(small_world: SmallWorld, tmp_path: Path) -> Config:
     config = small_world.cfg.model_copy(update={"root": tmp_path, "paths": paths})
     write_parquet(small_world.raw, config.synthetic_dir / OUTPUT_FILENAME)
     return config
+
+
+@pytest.fixture
+def fake_redis() -> Iterator[Any]:
+    """An in-memory Redis that is empty at the start of every test."""
+    fakeredis = pytest.importorskip("fakeredis")
+    client = fakeredis.FakeRedis(server=fakeredis.FakeServer(), decode_responses=True)
+    yield client
+    client.close()

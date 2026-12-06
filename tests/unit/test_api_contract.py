@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -19,6 +20,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from riskplat.features import MODEL_FEATURES, compute_features  # noqa: E402
 from riskplat.models.registry import load_model  # noqa: E402
 from riskplat.serving.app import create_app  # noqa: E402
+from riskplat.serving.cache import ScoreCache  # noqa: E402
 from riskplat.serving.history import InMemoryHistory  # noqa: E402
 from riskplat.serving.schemas import ScoreRequest, payload_from_row  # noqa: E402
 from riskplat.serving.scorer import Scorer  # noqa: E402
@@ -28,8 +30,8 @@ RESPONSE_FIELDS = {"transaction_id", "score", "decision", "model_version", "cach
 
 
 @pytest.fixture
-def client(small_world: SmallWorld) -> Iterator[TestClient]:
-    with TestClient(create_app(small_world.cfg)) as test_client:
+def client(small_world: SmallWorld, fake_redis: Any) -> Iterator[TestClient]:
+    with TestClient(create_app(small_world.cfg, redis_client=fake_redis)) as test_client:
         yield test_client
 
 
@@ -127,10 +129,12 @@ def test_not_json_object_is_422(client: TestClient) -> None:
     assert client.post("/score", json=[1, 2]).status_code == 422
 
 
-def test_no_model_returns_503(tmp_path: Path, small_world: SmallWorld, payload: dict) -> None:
+def test_no_model_returns_503(
+    tmp_path: Path, small_world: SmallWorld, payload: dict, fake_redis: Any
+) -> None:
     paths = small_world.cfg.paths.model_copy(update={"models": "empty_models"})
     cfg = small_world.cfg.model_copy(update={"root": tmp_path, "paths": paths})
-    with TestClient(create_app(cfg)) as test_client:
+    with TestClient(create_app(cfg, redis_client=fake_redis)) as test_client:
         score = test_client.post("/score", json=payload)
         assert score.status_code == 503
         assert "make train" in score.json()["detail"]
@@ -153,7 +157,7 @@ def test_openapi_docs_are_available(client: TestClient) -> None:
 
 
 def test_inference_over_budget_returns_503(
-    small_world: SmallWorld, payload: dict, monkeypatch: pytest.MonkeyPatch
+    small_world: SmallWorld, payload: dict, monkeypatch: pytest.MonkeyPatch, fake_redis: Any
 ) -> None:
     cfg = small_world.cfg.model_copy(update={"inference_timeout_ms": 20})
     scorer = Scorer.load(cfg)
@@ -162,7 +166,7 @@ def test_inference_over_budget_returns_503(
         time.sleep(0.5)
 
     monkeypatch.setattr(scorer, "score", slow)
-    with TestClient(create_app(cfg, scorer=scorer)) as test_client:
+    with TestClient(create_app(cfg, scorer=scorer, redis_client=fake_redis)) as test_client:
         response = test_client.post("/score", json=payload)
     assert response.status_code == 503
     assert "20 ms" in response.json()["detail"]
@@ -204,7 +208,7 @@ def test_online_score_equals_batch_score(small_world: SmallWorld, version: str) 
         assert result.model_version == version
 
 
-def test_api_replay_of_whole_cards_equals_batch(small_world: SmallWorld) -> None:
+def test_api_replay_of_whole_cards_equals_batch(small_world: SmallWorld, fake_redis: Any) -> None:
     """Send every transaction of a few cards in time order; the in-process history must give the
     same features and therefore the same scores as the batch path."""
     raw = small_world.raw
@@ -219,7 +223,7 @@ def test_api_replay_of_whole_cards_equals_batch(small_world: SmallWorld) -> None
     )
     assert len(chosen) > 50
     max_difference = 0.0
-    with TestClient(create_app(cfg)) as test_client:
+    with TestClient(create_app(cfg, redis_client=fake_redis)) as test_client:
         for index, row in chosen.iterrows():
             response = test_client.post("/score", json=payload_from_row(row))
             assert response.status_code == 200
@@ -230,11 +234,14 @@ def test_api_replay_of_whole_cards_equals_batch(small_world: SmallWorld) -> None
     assert set(MODEL_FEATURES) <= set(batch_features.columns)
 
 
-def test_service_scores_do_not_depend_on_other_requests(small_world: SmallWorld) -> None:
+def test_service_scores_do_not_depend_on_other_requests(
+    small_world: SmallWorld, fake_redis: Any
+) -> None:
     """Scoring the same transaction twice (history already contains it) gives the same score,
     because events at the same timestamp never count for each other."""
     cfg = small_world.cfg
-    service = ScoringService(cfg, Scorer.load(cfg), InMemoryHistory())
+    cache = ScoreCache(fake_redis, enabled=False, ttl_seconds=cfg.cache_ttl_seconds)
+    service = ScoringService(cfg, Scorer.load(cfg), InMemoryHistory(), cache)
     request = ScoreRequest.model_validate(payload_from_row(small_world.raw.iloc[500]))
     first = service.score(request)
     second = service.score(request)

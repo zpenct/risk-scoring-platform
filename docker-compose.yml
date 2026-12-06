@@ -1,8 +1,8 @@
-# Airflow (LocalExecutor) + Postgres + Redis. See docs/ARCHITECTURE.md section 7.
+# Airflow (LocalExecutor) + Postgres + Redis + scoring API. See docs/ARCHITECTURE.md sections 7, 8.
 # Secrets come from .env (copy .env.example). Nothing secret is stored in this file.
 #   make up    start everything
 #   make down  stop everything
-# The API service is added in phase 4.
+# The API listens on http://127.0.0.1:8000 (docs at /docs).
 
 x-airflow-common: &airflow-common
   build:
@@ -68,6 +68,31 @@ services:
       retries: 10
     restart: unless-stopped
 
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+      args:
+        APT_CHECK_DATE: ${APT_CHECK_DATE:-true}
+    image: riskplat-api:0.1.0
+    environment:
+      # riskplat settings (empty values are ignored and fall back to config/default.yaml)
+      REDIS_URL: redis://redis:6379/0
+      REDIS_TIMEOUT_MS: ${REDIS_TIMEOUT_MS:-}
+      CACHE_ENABLED: ${CACHE_ENABLED:-}
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-}
+      INFERENCE_TIMEOUT_MS: ${INFERENCE_TIMEOUT_MS:-}
+      DATA_SOURCE: ${DATA_SOURCE:-}
+    volumes:
+      - ./src:/opt/riskplat/src:ro
+      - ./config:/opt/riskplat/config:ro
+      - ./models:/opt/riskplat/models:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
   airflow-init:
     <<: *airflow-common
     # No other service must wait for itself, so the dependencies are repeated here.
