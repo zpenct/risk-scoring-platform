@@ -15,7 +15,7 @@ cancelled), but the request is answered at once with ``InferenceTimeoutError``.
 from __future__ import annotations
 
 import logging
-import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any
@@ -30,7 +30,11 @@ from riskplat.serving.scorer import ModelUnavailableError, Scorer, ScoreResult
 
 logger = logging.getLogger(__name__)
 
-INFERENCE_WORKERS = os.cpu_count() or 1
+# One worker on purpose. Scoring is pandas and NumPy code that holds the GIL; measured in the
+# container, one thread scored 72 requests per second, two 62, four 30 and twenty 30 (docs/
+# DECISIONS.md D29). More threads only add contention, so requests queue for the one worker.
+INFERENCE_WORKERS = 1
+MILLISECONDS_PER_SECOND = 1000
 
 
 class InferenceTimeoutError(Exception):
@@ -69,18 +73,26 @@ class ScoringService:
         service has no Redis client."""
         return None if self.redis_client is None else ping(self.redis_client, self.redis_guard)
 
-    def _infer(
-        self, scorer: Scorer, request: ScoreRequest, card_uid: str, state: RequestState
-    ) -> ScoreResult:
-        events = self.history.get(card_uid, request.transaction_dt, state)
-        future = self._pool.submit(scorer.score, request, {card_uid: events})
+    def _run(self, deadline: float, function: Any, *args: Any) -> Any:
+        """Run ``function`` on the inference worker and wait until ``deadline`` (monotonic)."""
+        future = self._pool.submit(function, *args)
         try:
-            return future.result(timeout=self.cfg.inference_timeout_ms / 1000)
+            return future.result(timeout=max(0.0, deadline - time.monotonic()))
         except FutureTimeout:
-            future.cancel()
+            future.cancel()  # work that has not started is dropped; a running call finishes
             raise InferenceTimeoutError(
                 f"Scoring did not finish within {self.cfg.inference_timeout_ms} ms"
             ) from None
+
+    def _infer(
+        self, scorer: Scorer, request: ScoreRequest, state: RequestState
+    ) -> tuple[ScoreResult, str]:
+        """Card id, history lookup and model call, all inside one inference budget."""
+        deadline = time.monotonic() + self.cfg.inference_timeout_ms / MILLISECONDS_PER_SECOND
+        card_uid = self._run(deadline, scorer.card_uid, request)
+        events = self.history.get(card_uid, request.transaction_dt, state)
+        result = self._run(deadline, scorer.score, request, {card_uid: events})
+        return result, card_uid
 
     def score(self, request: ScoreRequest) -> ScoreResponse:
         """Score one request. Raises ``ModelUnavailableError`` or ``InferenceTimeoutError``."""
@@ -100,8 +112,7 @@ class ScoringService:
                 cached=True,
                 degraded=False,
             )
-        card_uid = scorer.card_uid(request)
-        result = self._infer(scorer, request, card_uid, state)
+        result, card_uid = self._infer(scorer, request, state)
         self.history.append(
             card_uid, request.transaction_id, request.transaction_dt, request.transaction_amt, state
         )

@@ -5,6 +5,7 @@ Endpoints: ``POST /score``, ``GET /healthz``, ``GET /readyz``. Interactive docs 
 
 from __future__ import annotations
 
+import gc
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -80,6 +81,11 @@ def create_app(
                 logger.error("model_unavailable reason=%r", str(exc))
         if loaded is not None:
             loaded.warm_up()
+        # A full garbage collection scans every object, and with the model loaded one took about
+        # 64 ms in the container (measured), pausing all requests. Objects that exist now live
+        # for the whole process, so keep them out of the scans (the next one then takes ~0 ms).
+        gc.collect()
+        gc.freeze()
         client = redis_client if redis_client is not None else make_redis_client(config)
         cache = ScoreCache(
             client, enabled=config.cache_enabled, ttl_seconds=config.cache_ttl_seconds

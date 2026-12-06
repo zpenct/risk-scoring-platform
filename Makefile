@@ -12,6 +12,8 @@ endif
 # (an activated venv, or the interpreter set up by CI).
 PY := $(if $(wildcard $(VENV_PY)),$(VENV_PY),python)
 
+# Extra arguments of `make loadtest`, for example LOADTEST_ARGS="--duration 30 --users 5".
+LOADTEST_ARGS ?=
 # Address of `make serve`.
 API_HOST ?= 127.0.0.1
 API_PORT ?= 8000
@@ -65,7 +67,7 @@ serve:
 	$(PY) -m uvicorn riskplat.serving.app:create_app --factory --host $(API_HOST) --port $(API_PORT)
 
 loadtest:
-	@$(call not_implemented,4)
+	$(PY) loadtest/run.py $(LOADTEST_ARGS)
 
 drift:
 	@$(call not_implemented,5)

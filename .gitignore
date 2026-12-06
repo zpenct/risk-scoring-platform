@@ -31,3 +31,4 @@ reports/shadow/
 # Airflow
 airflow/logs/
 logs/
+reports/loadtest/raw/

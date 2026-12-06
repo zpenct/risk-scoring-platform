@@ -106,3 +106,27 @@ def test_missing_columns_and_bad_mode_rejected(frames) -> None:
         fitted.transform(train.drop(columns=["C1"]))
     with pytest.raises(ValueError, match="mode"):
         fit_preprocessor(train, MODEL_FEATURES, mode="other")  # type: ignore[arg-type]
+
+
+def _reference_encode(series: pd.Series, categories: list[str]) -> np.ndarray:
+    """The original (slower) encoding, kept to prove the fast one gives the same codes."""
+    mapping = {category: code for code, category in enumerate(categories)}
+    missing = series.isna().to_numpy()
+    mapped = pd.to_numeric(series.astype("object").map(mapping), errors="coerce").to_numpy()
+    codes = np.where(np.isnan(mapped), UNKNOWN_CODE, mapped)
+    return np.where(missing, MISSING_CODE, codes).astype("float64")
+
+
+@pytest.mark.parametrize("categories", [["a.com", "b.com", "c.org"], ["x"], []])
+def test_encoding_matches_the_reference_implementation(categories: list[str]) -> None:
+    values = ["a.com", "b.com", "c.org", "x", "never-seen.net", "A.COM", "", None, np.nan]
+    series = pd.Series(np.random.default_rng(1).choice(values, size=500), dtype="str")
+    series.iloc[::7] = np.nan
+    preprocessor = Preprocessor(features=["v"], mode="tree", categories={"v": categories})
+    np.testing.assert_array_equal(
+        preprocessor._encode(series, categories), _reference_encode(series, categories)
+    )
+    one_row = series.iloc[[3]]
+    np.testing.assert_array_equal(
+        preprocessor._encode(one_row, categories), _reference_encode(one_row, categories)
+    )

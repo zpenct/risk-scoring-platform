@@ -48,10 +48,9 @@ class Preprocessor:
         return list(self.features)
 
     def _encode(self, series: pd.Series, categories: list[str]) -> np.ndarray:
-        mapping = {category: code for code, category in enumerate(categories)}
         missing = series.isna().to_numpy()
-        mapped = pd.to_numeric(series.astype("object").map(mapping), errors="coerce").to_numpy()
-        codes = np.where(np.isnan(mapped), UNKNOWN_CODE, mapped)
+        # get_indexer returns the position in ``categories`` or -1 (== UNKNOWN_CODE) when absent.
+        codes = pd.Index(categories, dtype=object).get_indexer(series.to_numpy(dtype=object))
         return np.where(missing, MISSING_CODE, codes).astype("float64")
 
     def _base_columns(self, df: pd.DataFrame) -> dict[str, np.ndarray]:

@@ -206,3 +206,28 @@ def test_burst_cards_have_higher_counts_on_fraud_rows(data: pd.DataFrame) -> Non
         out.loc[fraud, "amt_ratio_to_card_mean"].median()
         > out.loc[~fraud, "amt_ratio_to_card_mean"].median()
     )
+
+
+def _reference_card_uid(df: pd.DataFrame) -> pd.Series:
+    """The original (slower) card_uid, kept to prove the fast one gives the same text."""
+    from riskplat.features.build import CARD_UID_COLUMNS, _format_part
+
+    parts = [df[column].map(_format_part) for column in CARD_UID_COLUMNS]
+    uid = parts[0]
+    for part in parts[1:]:
+        uid = uid + "_" + part
+    return uid
+
+
+def test_card_uid_matches_the_reference_implementation(data: pd.DataFrame) -> None:
+    frame = data.copy()
+    frame.loc[frame.index[::9], "card2"] = np.nan  # missing parts
+    frame.loc[frame.index[::13], "card4"] = np.nan
+    frame.loc[frame.index[::17], "addr1"] = 315.5  # a number that is not whole
+    got, expected = make_card_uid(frame), _reference_card_uid(frame)
+    pd.testing.assert_series_equal(got, expected)
+    pd.testing.assert_series_equal(
+        make_card_uid(frame.iloc[[4]]), _reference_card_uid(frame.iloc[[4]])
+    )
+    shuffled = frame.sample(frac=1.0, random_state=0)  # the index is kept
+    pd.testing.assert_series_equal(make_card_uid(shuffled), _reference_card_uid(shuffled))
