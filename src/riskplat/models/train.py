@@ -22,10 +22,11 @@ from riskplat.calendar import day_index_series, split_for_day_series
 from riskplat.config import Config, load_config
 from riskplat.data import schema
 from riskplat.data.ingest import load_transactions
+from riskplat.drift.psi import build_reference_stats
 from riskplat.features import MODEL_FEATURES, V1_FEATURES, compute_features
 from riskplat.models.evaluate import evaluate_scores
 from riskplat.models.preprocess import Preprocessor, fit_preprocessor
-from riskplat.models.registry import ModelBundle, save_model, set_current
+from riskplat.models.registry import ModelBundle, save_model, set_current, write_reference_stats
 from riskplat.models.threshold import cost_curve, plot_cost_curve, select_threshold
 
 logger = logging.getLogger(__name__)
@@ -179,6 +180,19 @@ def _finalize(
     metadata["threshold_selected_on"] = "val"
     metadata.update(extra or {})
     save_model(version, {"model": estimator, "preprocessor": preprocessor}, metadata, models_dir)
+    # Drift reference: the distribution the monitor compares each scored day against.
+    write_reference_stats(
+        version,
+        build_reference_stats(
+            features[split == "train"],
+            scores["train"],
+            version=version,
+            source_split="train",
+            train_days=_days(cfg, "train"),
+            data_source=cfg.data_source,
+        ),
+        models_dir,
+    )
     return metadata
 
 

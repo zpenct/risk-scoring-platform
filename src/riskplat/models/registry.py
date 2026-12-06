@@ -4,7 +4,7 @@ Layout (docs/ARCHITECTURE.md section 5)::
 
     models/
       CURRENT            one line, for example "v1"
-      v1/ model.joblib  encoders.joblib  metadata.json
+      v1/ model.joblib  encoders.joblib  metadata.json  reference_stats.json
       v2/ ...
 
 ``model.joblib`` and ``encoders.joblib`` are git-ignored; ``metadata.json`` may be committed.
@@ -29,6 +29,7 @@ VERSION_PATTERN = re.compile(r"^v(\d+)$")
 MODEL_FILE = "model.joblib"
 ENCODERS_FILE = "encoders.joblib"
 METADATA_FILE = "metadata.json"
+REFERENCE_STATS_FILE = "reference_stats.json"
 CURRENT_FILE = "CURRENT"
 
 
@@ -95,6 +96,26 @@ def read_metadata(version: str, models_dir: Path) -> dict[str, Any]:
     path = _version_dir(models_dir, version) / METADATA_FILE
     if not path.is_file():
         raise RegistryError(f"Model {version} not found in {models_dir}. Run `make train` first.")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_reference_stats(version: str, stats: dict[str, Any], models_dir: Path) -> Path:
+    """Write ``reference_stats.json`` (drift reference of the training split; replaces the file)."""
+    folder = _version_dir(models_dir, version)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / REFERENCE_STATS_FILE
+    temp = path.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(stats, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(temp, path)
+    return path
+
+
+def read_reference_stats(version: str, models_dir: Path) -> dict[str, Any]:
+    path = _version_dir(models_dir, version) / REFERENCE_STATS_FILE
+    if not path.is_file():
+        raise RegistryError(
+            f"{path} does not exist. Run `make train` to create the drift reference of {version}."
+        )
     return json.loads(path.read_text(encoding="utf-8"))
 
 
