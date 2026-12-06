@@ -8,9 +8,10 @@ from typing import Any
 
 import pandas as pd
 import pytest
+import yaml
 
 from riskplat.batch.backfill import date_range, run_backfill
-from riskplat.config import Config, SplitsConfig, load_config
+from riskplat.config import DEFAULT_CONFIG_PATH, Config, SplitsConfig, load_config
 from riskplat.data.synthetic import OUTPUT_FILENAME, generate, write_parquet
 from riskplat.drift import monitor
 from riskplat.features import compute_features
@@ -64,6 +65,32 @@ def scored_world(small_world: SmallWorld, tmp_path_factory: pytest.TempPathFacto
     assert run_backfill(SMALL_TEST_DAYS, cfg, retry_delay_seconds=0).ok
     assert monitor.run_all(cfg) == {}
     return cfg
+
+
+@pytest.fixture(scope="session")
+def server_config(
+    scored_world: Config, small_world: SmallWorld, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    """A config file, in its own folder tree, whose paths point at ``scored_world``.
+
+    For `python -m riskplat.mcp_server.server --config <file>` started as a subprocess.
+    """
+    root = tmp_path_factory.mktemp("mcp_server_config")
+    settings = yaml.safe_load(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
+    settings["data_source"] = "synthetic"
+    settings["splits"] = small_world.cfg.splits.model_dump()
+    settings["paths"] = {
+        "data_raw": str(scored_world.raw_dir),
+        "data_synthetic": str(scored_world.synthetic_dir),
+        "data_processed": str(scored_world.processed_dir),
+        "warehouse_file": str(scored_world.warehouse_path),
+        "models": str(scored_world.models_dir),
+        "reports": str(scored_world.reports_dir),
+    }
+    path = root / "config" / "default.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(settings), encoding="utf-8")
+    return path
 
 
 @pytest.fixture

@@ -59,9 +59,17 @@ release:
   leak_auc_threshold: 0.98       # a single feature this good at separating fraud is treated as a leak
   future_check_cuts: 3           # data is cut at this many points to prove features ignore the future
 
-# Agent (opt-in)
-anthropic_api_key: null
-anthropic_model: claude-sonnet-5-5
+# Agent (opt-in, decision D34). DeepSeek through its Anthropic-compatible endpoint; set
+# LLM_BASE_URL=https://api.anthropic.com and LLM_MODEL to a Claude model id to use Claude instead.
+llm_api_key: null
+llm_base_url: https://api.deepseek.com/anthropic
+llm_model: deepseek-flash
+agent:
+  max_tool_calls: 6               # tool calls executed per question
+  max_tokens: 1024                # per LLM reply
+  temperature: 0.0                # DeepSeek non-thinking range 0 to 2; null = do not send
+  timeout_seconds: 60             # per LLM request
+  max_citation_reminders: 1       # extra turns allowed to make the answer cite its sources
 
 # Paths, relative to the repository root
 paths:

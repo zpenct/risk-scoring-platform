@@ -16,14 +16,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from tests.conftest import SmallWorld
 
 pytest.importorskip("mcp")
 
 from mcp import Client, StdioServerParameters  # noqa: E402
 
-from riskplat.config import DEFAULT_CONFIG_PATH, ENV_VARS, Config  # noqa: E402
+from riskplat.config import ENV_VARS, Config  # noqa: E402
 from riskplat.serving.schemas import payload_from_row  # noqa: E402
 
 SERVER_MODULE = "riskplat.mcp_server.server"
@@ -36,29 +35,6 @@ EXPECTED_TOOLS = {
 CLEAN_DAY = "2017-12-16"
 SIMULATED_DAY = "2017-12-20"
 TIMEOUT_SECONDS = 60
-
-
-@pytest.fixture(scope="module")
-def server_config(
-    scored_world: Config, small_world: SmallWorld, tmp_path_factory: pytest.TempPathFactory
-) -> Path:
-    """A config file (in its own folder tree) whose paths point at the scored small world."""
-    root = tmp_path_factory.mktemp("mcp_server_config")
-    settings = yaml.safe_load(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
-    settings["data_source"] = "synthetic"
-    settings["splits"] = small_world.cfg.splits.model_dump()
-    settings["paths"] = {
-        "data_raw": str(scored_world.raw_dir),
-        "data_synthetic": str(scored_world.synthetic_dir),
-        "data_processed": str(scored_world.processed_dir),
-        "warehouse_file": str(scored_world.warehouse_path),
-        "models": str(scored_world.models_dir),
-        "reports": str(scored_world.reports_dir),
-    }
-    path = root / "config" / "default.yaml"
-    path.parent.mkdir()
-    path.write_text(yaml.safe_dump(settings), encoding="utf-8")
-    return path
 
 
 def server_command(config: Path) -> list[str]:

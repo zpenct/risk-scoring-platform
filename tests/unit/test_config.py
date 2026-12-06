@@ -20,7 +20,7 @@ def test_defaults_from_yaml() -> None:
     assert cfg.release.parity_sample_size == 500
     assert cfg.release.pr_auc_tolerance == 0.0
     assert (cfg.release.alert_rate_min, cfg.release.alert_rate_max) == (0.001, 0.20)
-    assert cfg.anthropic_api_key is None
+    assert cfg.llm_api_key is None
 
 
 def test_env_overrides_yaml_for_cost_ratio_and_backend() -> None:
@@ -47,16 +47,16 @@ def test_process_env_beats_dotenv_file(tmp_path: Path) -> None:
 
 
 def test_empty_values_are_ignored() -> None:
-    cfg = load_config(env={"COST_RATIO": "", "GCP_PROJECT": "", "ANTHROPIC_API_KEY": ""})
+    cfg = load_config(env={"COST_RATIO": "", "GCP_PROJECT": "", "LLM_API_KEY": ""})
     assert cfg.cost_ratio == 10
     assert cfg.gcp_project is None
-    assert cfg.anthropic_api_key is None
+    assert cfg.llm_api_key is None
 
 
 def test_secret_is_not_printed() -> None:
-    cfg = load_config(env={"ANTHROPIC_API_KEY": "sk-secret-value"})
-    assert cfg.anthropic_api_key is not None
-    assert cfg.anthropic_api_key.get_secret_value() == "sk-secret-value"
+    cfg = load_config(env={"LLM_API_KEY": "sk-secret-value"})
+    assert cfg.llm_api_key is not None
+    assert cfg.llm_api_key.get_secret_value() == "sk-secret-value"
     assert "sk-secret-value" not in repr(cfg)
 
 
@@ -133,3 +133,16 @@ def test_inconsistent_alert_rate_band_rejected(tmp_path: Path) -> None:
     path.write_text(bad, encoding="utf-8")
     with pytest.raises(ConfigError, match="alert_rate_min must be < alert_rate_max"):
         load_config(path, env={})
+
+
+def test_llm_defaults_point_at_deepseek_and_the_url_is_checked() -> None:
+    cfg = load_config(env={})
+    assert cfg.llm_base_url == "https://api.deepseek.com/anthropic"
+    assert cfg.llm_model == "deepseek-flash"
+    assert cfg.llm_api_key is None
+    assert cfg.agent.max_tool_calls == 6
+    with pytest.raises(ConfigError, match="LLM_BASE_URL"):
+        load_config(env={"LLM_BASE_URL": "ftp://example.com"})
+    claude = load_config(env={"LLM_BASE_URL": "https://api.anthropic.com/", "LLM_MODEL": "m"})
+    assert claude.llm_base_url == "https://api.anthropic.com"
+    assert claude.llm_model == "m"

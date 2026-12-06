@@ -48,11 +48,12 @@ ENV_VARS: dict[str, tuple[str, ...]] = {
     "ROLLOUT_MODE": ("rollout", "mode"),
     "ROLLOUT_CANARY_PERCENT": ("rollout", "canary_percent"),
     "SIMULATE_DRIFT": ("drift", "simulate"),
-    "ANTHROPIC_API_KEY": ("anthropic_api_key",),
-    "ANTHROPIC_MODEL": ("anthropic_model",),
+    "LLM_API_KEY": ("llm_api_key",),
+    "LLM_BASE_URL": ("llm_base_url",),
+    "LLM_MODEL": ("llm_model",),
 }
 
-_SECRET_LOCATIONS = {("anthropic_api_key",)}
+_SECRET_LOCATIONS = {("llm_api_key",)}
 
 
 class ConfigError(ValueError):
@@ -135,6 +136,16 @@ class ReleaseConfig(_Section):
         return self
 
 
+class AgentConfig(_Section):
+    """Limits of the analyst agent (`make agent`, `make agent-eval`)."""
+
+    max_tool_calls: int = Field(ge=1)  # tool calls executed per question
+    max_tokens: int = Field(ge=1)  # per LLM reply
+    temperature: float | None = Field(default=None, ge=0, le=2)  # None: not sent to the LLM
+    timeout_seconds: float = Field(gt=0)  # per LLM request
+    max_citation_reminders: int = Field(ge=0)  # times the agent may be asked to add citations
+
+
 class PathsConfig(_Section):
     """Paths relative to the repository root."""
 
@@ -170,8 +181,10 @@ class Config(_Section):
     drift: DriftConfig
     release: ReleaseConfig
 
-    anthropic_api_key: SecretStr | None = None
-    anthropic_model: str = Field(min_length=1)
+    llm_api_key: SecretStr | None = None
+    llm_base_url: str
+    llm_model: str = Field(min_length=1)
+    agent: AgentConfig
 
     paths: PathsConfig
 
@@ -181,6 +194,13 @@ class Config(_Section):
         if not value.startswith(("redis://", "rediss://", "unix://")):
             raise ValueError("must start with redis://, rediss:// or unix://")
         return value
+
+    @field_validator("llm_base_url")
+    @classmethod
+    def _llm_url_scheme(cls, value: str) -> str:
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("must start with http:// or https://")
+        return value.rstrip("/")
 
     # Derived paths (absolute)
 
