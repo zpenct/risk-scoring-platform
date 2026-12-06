@@ -24,7 +24,8 @@ bq_dataset: risk_scoring
 google_application_credentials: null
 
 # Redis, cache and serving
-redis_url: redis://localhost:6379/0
+# 127.0.0.1, not localhost: on Windows localhost tries IPv6 first and the first connection took 2 s.
+redis_url: redis://127.0.0.1:6379/0
 redis_timeout_ms: 50
 cache_enabled: true
 cache_ttl_seconds: 300

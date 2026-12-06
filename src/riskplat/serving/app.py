@@ -99,6 +99,8 @@ def create_app(
             redis_guard=redis_guard,
         )
         app.state.service = service
+        # Open the first Redis connection now, so the first request does not pay for it.
+        service.redis_up()
         try:
             yield
         finally:

@@ -1,0 +1,20 @@
+{
+  "transaction_id": 3000001,
+  "transaction_dt": 15811131,
+  "transaction_amt": 59.0,
+  "product_cd": "W",
+  "card1": 13926,
+  "card2": 361.0,
+  "card3": 150.0,
+  "card4": "visa",
+  "card5": 142.0,
+  "card6": "credit",
+  "addr1": 315.0,
+  "addr2": 87.0,
+  "p_emaildomain": "gmail.com",
+  "r_emaildomain": null,
+  "c1": 1, "c2": 1, "c4": 0, "c5": 0, "c6": 1, "c7": 0, "c8": 0, "c9": 1, "c10": 0,
+  "c11": 1, "c12": 0, "c13": 1, "c14": 1,
+  "d1": 14.0, "d2": null, "d3": 13.0, "d4": 0.0, "d10": 13.0, "d15": 0.0,
+  "device_type": "desktop"
+}
