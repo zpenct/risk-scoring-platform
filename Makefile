@@ -12,6 +12,9 @@ endif
 # (an activated venv, or the interpreter set up by CI).
 PY := $(if $(wildcard $(VENV_PY)),$(VENV_PY),python)
 
+# Address of `make serve`.
+API_HOST ?= 127.0.0.1
+API_PORT ?= 8000
 # Usage: $(call not_implemented,<phase number>)
 not_implemented = $(PY) -c "import sys; print('not implemented yet (phase $(1))'); sys.exit(1)"
 
@@ -59,7 +62,7 @@ bq-check:
 	$(PY) -m riskplat.warehouse.bq_check
 
 serve:
-	@$(call not_implemented,4)
+	$(PY) -m uvicorn riskplat.serving.app:create_app --factory --host $(API_HOST) --port $(API_PORT)
 
 loadtest:
 	@$(call not_implemented,4)
