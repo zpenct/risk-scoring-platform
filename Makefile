@@ -73,7 +73,7 @@ drift:
 	$(PY) -m riskplat.drift.monitor
 
 mcp:
-	@$(call not_implemented,6)
+	$(PY) -m riskplat.mcp_server.server
 
 agent:
 	@$(call not_implemented,6)

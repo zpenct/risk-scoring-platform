@@ -49,13 +49,23 @@ def _quote(identifier: str) -> str:
 class DuckDBWarehouse:
     """``Warehouse`` implementation on a local DuckDB file."""
 
-    def __init__(self, path: Path | str) -> None:
+    def __init__(self, path: Path | str, read_only: bool = False) -> None:
+        """``read_only=True`` opens the file in DuckDB's read-only mode: it never creates the
+        file or its folder, and ``write_partition`` raises ``WarehouseError`` (used by the MCP
+        server, which must not change anything)."""
         self.path = Path(path)
+        self.read_only = read_only
 
     @contextmanager
     def _connect(self) -> Iterator[duckdb.DuckDBPyConnection]:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        con = duckdb.connect(str(self.path))
+        if self.read_only:
+            if not self.path.is_file():
+                raise WarehouseError(
+                    f"Warehouse file {self.path} does not exist. Run `make backfill` to create it."
+                )
+        else:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        con = duckdb.connect(str(self.path), read_only=self.read_only)
         try:
             yield con
         finally:
@@ -99,6 +109,8 @@ class DuckDBWarehouse:
 
     def write_partition(self, table: str, partition_date: date, df: pd.DataFrame) -> int:
         spec = table_spec(table)
+        if self.read_only:
+            raise WarehouseError(f"Cannot write {table}: the warehouse was opened read-only")
         check_partition_rows(table, partition_date, df)
         with self._connect() as con:
             columns = self._ensure_table(con, spec, df)

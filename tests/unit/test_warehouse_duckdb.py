@@ -174,3 +174,20 @@ def test_factory_returns_duckdb_for_default_config(tmp_path: Path) -> None:
     backend = get_warehouse(cfg)
     assert isinstance(backend, DuckDBWarehouse)
     assert backend.path == tmp_path / "data" / "warehouse.duckdb"
+
+
+def test_read_only_reads_but_never_writes_or_creates(tmp_path: Path) -> None:
+    path = tmp_path / "wh.duckdb"
+    DuckDBWarehouse(path).write_partition("predictions_daily", DAY_A, predictions(DAY_A, 3))
+    before = path.read_bytes()
+    ro = DuckDBWarehouse(path, read_only=True)
+    assert len(stored(ro, DAY_A)) == 3
+    assert ro.partition_exists("predictions_daily", DAY_A)
+    with pytest.raises(WarehouseError, match="read-only"):
+        ro.write_partition("predictions_daily", DAY_B, predictions(DAY_B))
+    assert path.read_bytes() == before
+
+    missing = DuckDBWarehouse(tmp_path / "sub" / "none.duckdb", read_only=True)
+    with pytest.raises(WarehouseError, match="does not exist"):
+        missing.read_sql("SELECT 1")
+    assert not (tmp_path / "sub").exists()
