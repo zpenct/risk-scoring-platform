@@ -24,7 +24,7 @@
                                                                                                   └──► rollback: CURRENT=v1
 
                         AGENT PATH
- analyst ──► agent (Anthropic API) ──► MCP server (stdio, read-only tools) ──► models/, warehouse, drift_daily
+ analyst ──► agent (LLM API) ──► MCP server (stdio, read-only tools) ──► models/, warehouse, drift_daily
 ```
 
 ## 2. Repository layout
@@ -33,7 +33,8 @@
 risk-scoring-platform/
 ├── README.md  Makefile  pyproject.toml  .env.example  .gitignore
 ├── config/default.yaml
-├── docs/                      ARCHITECTURE, DECISIONS, SETUP, RUNBOOK
+├── docs/                      ARCHITECTURE, DECISIONS, SETUP, SERVING, RUNBOOK, RESULTS;
+│                              examples/score_request.json
 ├── scripts/                   demo.py, check_links.py, check_repo.py
 ├── src/riskplat/
 │   ├── config.py              load YAML + env
@@ -43,16 +44,18 @@ risk-scoring-platform/
 │   ├── models/                train.py, registry.py (versions, CURRENT), threshold.py, evaluate.py
 │   ├── release/               gate.py, checks.py, report.py
 │   ├── warehouse/             base.py, duckdb_wh.py, bigquery_wh.py, factory.py
-│   ├── batch/                 tasks.py (pure functions called by Airflow)
+│   ├── batch/                 tasks.py (pure functions called by Airflow), run.py (CLI, one date), backfill.py
 │   ├── drift/                 psi.py, monitor.py, simulate.py
-│   ├── serving/               app.py, schemas.py, cache.py, scorer.py, rollout.py
+│   ├── serving/               app.py, schemas.py, scorer.py, service.py, cache.py, history.py,
+│   │                          redis_io.py, metrics.py, rollout.py
 │   ├── mcp_server/            server.py, tools.py
 │   └── agent/                 agent.py, eval.py, questions.yaml
 ├── airflow/                   dags/, Dockerfile, requirements.txt
+├── api/                       Dockerfile of the scoring API image
 ├── docker-compose.yml         airflow (webserver, scheduler), postgres, redis, api
-├── loadtest/                  locustfile.py, run.py
+├── loadtest/                  locustfile.py, run.py, traffic.py
 ├── data/                      raw/ synthetic/ processed/ (git-ignored)
-├── models/                    v1/ v2/ CURRENT (artifacts git-ignored, metadata.json optional to commit)
+├── models/                    v1/ v2/ CURRENT (written by `make train`, git-ignored)
 ├── reports/                   releases/, loadtest/, drift/
 └── tests/                     unit/, integration/
 ```
@@ -128,12 +131,15 @@ class Warehouse(Protocol):
 
 - Docker Compose services: `postgres`, `airflow-init`, `airflow-webserver`, `airflow-scheduler` (LocalExecutor), plus `redis` and `api`.
 - Pin the Airflow image to a specific 2.x version (check current stable 2.x; use the official constraints file).
+- Airflow runs in its own constrained Python environment; task code runs in a second virtualenv with the full riskplat dependencies (`RISKPLAT_PYTHON`, `@task.external_python`), because the official constraints pin pandas/numpy/pyarrow versions that riskplat cannot use (decision D26). riskplat is installed in Airflow's environment with `--no-deps` so DAG files can read the config.
+- Compose mounts `src/`, `config/`, `models/`, `data/`, `reports/` into `/opt/riskplat` and DAGs into `/opt/airflow/dags`. Containers always use DuckDB; run BigQuery backfills with the CLI path (`WAREHOUSE_BACKEND=bigquery make backfill`).
+- Secrets (`POSTGRES_PASSWORD`, `AIRFLOW_ADMIN_PASSWORD`, optional Fernet and web secret keys) come from `.env`; `docker-compose.yml` contains none.
 - DAGs live in `airflow/dags/`; DAG files are thin and call pure functions in `riskplat.batch.tasks` (so logic is unit-testable without Airflow).
 
 | DAG | Schedule | Tasks |
 |---|---|---|
 | `daily_scoring` | `@daily`, start = first test date, `catchup=True`, `max_active_runs=1` | `build_features` → `batch_predict` → `publish_to_warehouse` → `quality_check` |
-| `drift_monitor` | triggered when `daily_scoring` for the date succeeds (use `ExternalTaskSensor` or `TriggerDagRunOperator`) | `compute_psi` → `publish_drift` |
+| `drift_monitor` | `@daily`, same date window as `daily_scoring`; an `ExternalTaskSensor` (`mode="reschedule"`) waits for `daily_scoring.quality_check` of the same logical date | `wait_for_daily_scoring` → `compute_psi` → `publish_drift` |
 | `model_release` | manual (`schedule=None`) | `validate_candidate` → `write_report` |
 
 Idempotency rules: intermediate files written to `data/processed/date=YYYY-MM-DD/` are overwritten; warehouse writes use `write_partition`; tasks never append; retries = 2 with short delay.
@@ -178,15 +184,18 @@ Response 200:
 | 422 | schema validation error (field-level messages) |
 | 503 | no model loadable |
 
-Other endpoints: `GET /healthz` (process up), `GET /readyz` (model loaded; reports Redis as `up`/`down` without failing), `GET /metrics-lite` (request counts, cache hit rate, latency percentiles, degraded count), `POST /admin/reload` (re-read `CURRENT`, localhost only).
+Other endpoints: `GET /healthz` (process up), `GET /readyz` (model loaded; reports Redis as `up`/`down` without failing), `GET /metrics-lite` (request counts, cache hit rate, latency percentiles, degraded count), `POST /admin/reload` (re-read `CURRENT` and the rollout settings, loopback only: 403 otherwise).
 
 ### Caching and Redis behaviour
 
 - Cache key: `score:{model_version}:{sha256(canonical_json(request))}`; TTL `CACHE_TTL_SECONDS` (default 300).
 - Card history key: `card:{card_uid}` sorted set of `(timestamp, amount)`, trimmed to the rolling window; used for `txn_count_24h` and trailing mean.
-- All Redis calls use `socket_timeout`/`socket_connect_timeout` = `REDIS_TIMEOUT_MS` (default 50 ms). On any Redis error: log a warning, continue without cache, compute `txn_count_24h = 0`, `amt_ratio_to_card_mean = 1.0`, return `degraded: true`.
+- All Redis calls use `socket_timeout`/`socket_connect_timeout` = `REDIS_TIMEOUT_MS` (default 50 ms) and, because name resolution is not covered by socket timeouts, also run under a deadline of the same length (`RedisGuard`, decision D28). On any Redis error or missed deadline: log a warning, continue without cache, compute `txn_count_24h = 0`, `amt_ratio_to_card_mean = 1.0`, return `degraded: true`, do not cache the answer. After a failure Redis is skipped for 1 second (circuit), then one request tries again; the remaining Redis calls of a failed request are skipped.
+- Card history sorted sets keep the newest 2000 events and expire after 30 days idle (decision D27); reads return only events inside the 30-day mean window and strictly before the transaction.
 - Config flag `CACHE_ENABLED=false` disables caching (used for load test scenario A).
-- Inference must run off the event loop (sync endpoint or threadpool) and respect `INFERENCE_TIMEOUT_MS` (default 200 ms); exceeding it returns 503 with a clear message.
+- Inference runs off the event loop (sync endpoint) on one scoring worker thread per process (decision D29) and respects `INFERENCE_TIMEOUT_MS` (default 200 ms) for card id, history lookup and model call together, including time spent queued; exceeding it returns 503 with a clear message, and work that has not started is dropped.
+- `GET /readyz` returns `{"status", "model_version", "data_source", "redis": "up"|"down"}`; 200 whenever a model is loaded, 503 `{"status": "no_model"}` otherwise.
+- `GET /metrics-lite` returns `requests_total`, `scored_requests`, `errors_by_status`, `cache_hits`, `cache_misses`, `cache_hit_rate`, `degraded_requests` and `latency_ms` (`p50`, `p95`, `p99`, `max`, `window_requests`) for `POST /score` since the process started; one log line `score_request status=… transaction_id=… model_version=… cached=… degraded=… latency_ms=…` per request, never the body.
 
 ### Rollout controls (serving)
 
@@ -200,16 +209,21 @@ rollout:
   canary_percent: 10
 ```
 
-- `shadow`: stable answers; challenger also scored; both scores logged to `reports/shadow/shadow_log.jsonl` (not returned).
-- `canary`: if `hash(card_uid) % 100 < canary_percent` use challenger and return its result with its `model_version`.
-- Rollback: set `mode: off` or point `CURRENT` back to the previous version; takes effect on next reload, no redeploy.
+- The stable model is the version in `models/CURRENT`; `rollout.stable` is only the fallback if `CURRENT` is unreadable (decision D30). In `off` mode the challenger is not loaded.
+- `shadow`: stable answers; the challenger scores the same transaction afterwards on the same worker (bounded queue of 50, excess dropped and counted) and one JSON line `{ts, transaction_id, stable_version, stable_score, challenger_version, challenger_score}` is appended to `reports/shadow/shadow_log.jsonl` (decision D32). The response never depends on it. A cached answer is not shadow-scored.
+- `canary`: if `int(sha256(card_uid)) % 100 < canary_percent` use the challenger and return its result with its `model_version`. The cache key contains the version of the model that answers.
+- Hot reload (`riskplat.serving.rollout.Rollout`): every `RELOAD_SECONDS` on a background thread and on `POST /admin/reload` (loopback addresses only, decision D31) the API re-reads the `rollout` block, `reload_seconds` and `models/CURRENT`, loads and warms up what is missing, then swaps the whole state in one assignment. A failed reload keeps the running state (`rollout_reload_failed` in the log); a challenger that cannot be loaded turns the mode to `off`. Other settings (Redis, cache, timeouts, `models` directory) need a restart; `ROLLOUT_*` variables in the process environment beat the file and cannot change at run time.
+- `GET /readyz` also returns `rollout` (`mode`, `stable`, `challenger`, `canary_percent`, `note`); `GET /metrics-lite` also returns `by_model_version` (`scored`, `blocked`, `degraded`) and `shadow` (`logged`, `failed`, `dropped`).
+- Rollback: set `mode: "off"` or point `CURRENT` back to the previous version; takes effect on the next reload (measured 6 to 10 s in the compose stack), no redeploy. Steps and numeric criteria: `docs/RUNBOOK.md`.
 
 ## 9. Drift
 
-- Reference = training-split distribution (stored in model `metadata.json` or `models/vN/reference_stats.json`: quantile bin edges and bin proportions per monitored feature, plus score distribution).
-- PSI = sum over bins of `(a - e) * ln(a / e)` with a small epsilon to avoid zeros. Monitored: `transaction_amt`, `txn_count_24h`, `amt_ratio_to_card_mean`, `c1`, `c13`, `d1`, `card_uid`-free categorical `product_cd` (use category proportions), and the model score.
+- Reference = training-split distribution, written by `make train` to `models/vN/reference_stats.json` (`riskplat.drift.psi.build_reference_stats`): quantile bin edges and bin proportions per numeric feature, category proportions for `product_cd`, and the same for the model score of that version on the training split. Missing values form their own bin; categories not in the reference form an `other` bin; values outside the training range fall into the two outer bins.
+- PSI = sum over bins of `(a - e) * ln(a / e)`, proportions clipped at `eps = 1e-6` so empty bins give finite numbers. Monitored (names as stored in `drift_daily.feature`): `transaction_amt`, `txn_count_24h`, `amt_ratio_to_card_mean`, `c1`, `c13`, `d1`, `product_cd` (category proportions), and `score`.
 - Status: `ok` < 0.1, `warn` 0.1 to 0.25, `critical` > 0.25.
-- Simulated drift (`riskplat.drift.simulate`): for the last N test days (default last 7) multiply `transaction_amt` by a factor (default 3.0) and shift `product_cd` mix. Rows written with `simulated = true`. Labelled in all reports.
+- `riskplat.drift.monitor`: `compute_psi(date, cfg)` reads the date's `features.parquet` and `predictions.parquet` and writes `drift.parquet` (same folder); `publish_drift` replaces the date's `drift_daily` partition. The reference is the one of `models/CURRENT`; the monitor refuses a day whose predictions came from another version (re-run the batch for that date) or a reference built on another `DATA_SOURCE`. `make drift` (`python -m riskplat.drift.monitor [--date D]`) runs every scored date and writes `reports/drift/drift_summary.md`.
+- Simulated drift (`riskplat.drift.simulate`): with `SIMULATE_DRIFT=true` the batch path (`tasks.load_raw`, never training) multiplies `TransactionAmt` by `drift.simulate_amount_factor` (default 3.0) for the last `drift.simulate_last_days` test days (default 7) and moves half of those transactions (chosen by a hash of `TransactionID`) to the rarest `ProductCD`. The transactions get a `simulated` column; `build_features` writes `simulation.json` (`simulated`, `simulated_rows`, a note) next to the day's files, rewritten on every run. The monitor copies that flag into `drift_daily.simulated`, so the label describes what was done to the data and not the current setting. `reports/drift/drift_summary.md` starts with a "SIMULATED DRIFT" notice and marks the rows.
+- Measured (full synthetic data, model v1, `SIMULATE_DRIFT=true`): all 7 simulated days are `critical` for `transaction_amt` and `product_cd`; the `score` of v1 is `critical` on 2 of the 7 days and `warn` on the other 5, because the logistic model reacts only moderately to larger amounts. The 25 clean test days: 199 of 200 rows `ok`, 1 `warn`, none `critical`.
 
 ## 10. Agent layer
 
@@ -222,7 +236,13 @@ MCP server (stdio), package `riskplat.mcp_server`, official Python MCP SDK. All 
 | `get_drift_summary` | optional `date` (default latest) | per-feature PSI and status, count of warn/critical |
 | `list_risky_transactions` | `date`, `top_n` (default 10, max 100) | top-N by score from `predictions_daily` |
 
-Agent (`riskplat.agent`): connects to the MCP server as a client, uses the Anthropic API (`ANTHROPIC_API_KEY`, model from `ANTHROPIC_MODEL`, default `claude-sonnet-5-5`), runs a tool-use loop with a max of 6 tool calls, and answers with explicit citations such as `(source: get_drift_summary, date=2018-04-28)`. System prompt forbids guessing numbers not returned by tools. `riskplat.agent.eval` runs `questions.yaml` (10 questions with expected tool names) and prints a pass/fail table.
+Agent (`riskplat.agent`): connects to the MCP server as a client, uses an LLM through the Anthropic Messages tool-use format (decision D34: DeepSeek's compatible endpoint by default; `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`), runs a tool-use loop with a max of `agent.max_tool_calls` (6) tool calls, and answers with explicit citations such as `(source: get_drift_summary, date=2018-04-28)`. System prompt forbids guessing numbers not returned by tools. `riskplat.agent.eval` runs `questions.yaml` (10 questions with expected tool names) and prints a pass/fail table.
+
+MCP server details: tools return a JSON object, or `{"error": {"code", "message", ...}}` for bad input or missing data (the MCP result then has `isError` set). The warehouse is opened read-only (`get_warehouse(cfg, read_only=True)`). `python -m riskplat.mcp_server.server [--config FILE]` (`make mcp`) logs to stderr; stdout carries only the protocol. `score_transaction` has no Redis, so the card-history features are neutral and the result says so (`history_used: false`).
+
+Evaluation: `riskplat/agent/questions.yaml` holds 10 questions with checks (expected tools, expected arguments, required and forbidden words); `python -m riskplat.agent.eval` (`make agent-eval`) writes `reports/agent/eval-<timestamp>.md` with a pass/fail table, every answer, token use, numbers that no tool returned, and a before/after checksum of the warehouse and models. The checks are mechanical, so the report must be read, not only counted.
+
+Agent details: limits come from the `agent:` section of `config/default.yaml` (`max_tool_calls` 6, `max_tokens`, `temperature`, `timeout_seconds`, `max_citation_reminders`). Requests set `thinking: disabled` and send `temperature` in the request body (the `anthropic` SDK has no such argument; `null` omits it). After the tool-call limit the next request uses `tool_choice: none`. Tool names the model invents are answered with an error and never run. If an answer that used tools has no valid `(source: ...)` citation, the agent asks once more. `make agent` starts the prompt; a missing `LLM_API_KEY` stops it with a message pointing to `docs/SETUP.md`.
 
 ## 11. Configuration
 
@@ -236,7 +256,7 @@ Agent (`riskplat.agent`): connects to the MCP server as a client, uses the Anthr
 | `GCP_PROJECT` | (none) | BigQuery project id |
 | `BQ_DATASET` | `risk_scoring` | BigQuery dataset |
 | `GOOGLE_APPLICATION_CREDENTIALS` | (none) | path to service-account JSON |
-| `REDIS_URL` | `redis://localhost:6379/0` | Redis |
+| `REDIS_URL` | `redis://127.0.0.1:6379/0` | Redis (`127.0.0.1`, not `localhost`: on Windows `localhost` tries IPv6 first and the first connection took 2 s) |
 | `REDIS_TIMEOUT_MS` | `50` | Redis socket timeout |
 | `CACHE_ENABLED` | `true` | response cache on/off |
 | `CACHE_TTL_SECONDS` | `300` | cache TTL |
@@ -248,14 +268,22 @@ Agent (`riskplat.agent`): connects to the MCP server as a client, uses the Anthr
 | `ROLLOUT_MODE` | `off` | `off`, `shadow` or `canary` (`rollout.mode`) |
 | `ROLLOUT_CANARY_PERCENT` | `10` | canary traffic share, 0 to 100 (`rollout.canary_percent`) |
 | `SIMULATE_DRIFT` | `false` | inject simulated drift into late test days (`drift.simulate`) |
-| `ANTHROPIC_API_KEY` | (none) | agent only |
-| `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | agent model |
+| `POSTGRES_PASSWORD` | (none, required for `make up`) | Airflow metadata database password |
+| `AIRFLOW_ADMIN_USER` | `admin` | Airflow UI admin user |
+| `AIRFLOW_ADMIN_PASSWORD` | (none, required for `make up`) | Airflow UI admin password |
+| `AIRFLOW__CORE__FERNET_KEY` | (none) | optional, encrypts Airflow connections |
+| `AIRFLOW__WEBSERVER__SECRET_KEY` | (none) | optional, Airflow web session key |
+| `AIRFLOW_UID` | `50000` | Linux only: owner of files Airflow writes into mounted folders |
+| `APT_CHECK_DATE` | `true` | build argument; `false` only if apt reports a Release file "not valid yet" (host clock behind) |
+| `LLM_API_KEY` | (none) | agent only (a DeepSeek key by default) |
+| `LLM_BASE_URL` | `https://api.deepseek.com/anthropic` | Anthropic-format endpoint of the agent LLM (`https://api.anthropic.com` for Claude) |
+| `LLM_MODEL` | `deepseek-flash` | agent model |
 
 Precedence, lowest to highest: `config/default.yaml`, `.env`, process environment. Empty values (such as `GCP_PROJECT=` copied from `.env.example`) are ignored. Settings without an environment variable (`splits`, `drift` thresholds, `paths`) are edited in the YAML. `load_config()` in `riskplat.config` returns a typed, immutable object and raises `ConfigError` naming the offending variable when a value is invalid. Quote `"off"` in YAML: unquoted `off` is a boolean in YAML 1.1.
 
 ## 12. Make targets
 
-`setup`, `lint`, `test`, `data-synth`, `data-check`, `train`, `validate`, `release`, `up` (compose), `down`, `backfill`, `serve`, `loadtest`, `drift`, `mcp`, `agent`, `agent-eval`, `demo` (runs the offline chain end to end).
+`setup`, `lint`, `test`, `data-synth`, `data-check`, `train`, `validate`, `release`, `up` (compose), `down`, `backfill` (Airflow when the scheduler is running and the warehouse is DuckDB, else a CLI loop), `bq-check` (live BigQuery smoke test, needs a GCP project, see `docs/SETUP.md`), `serve` (uvicorn on `API_HOST`:`API_PORT`, default 127.0.0.1:8000), `loadtest` (Locust scenarios A/B/C against the compose stack, extra options through `LOADTEST_ARGS`; see `docs/SERVING.md`), `drift`, `mcp`, `agent`, `agent-eval` (extra options through `AGENT_EVAL_ARGS`, for example `--only q03-drift-on-date`; `--skip-if-no-key` exits 0 without a key, for CI), `demo` (`scripts/demo.py`: runs the offline chain end to end in its own folder `data/demo/` with synthetic data, DuckDB and an in-memory Redis, and ends with `DEMO PASS` or `DEMO FAIL`; extra options through `DEMO_ARGS`: `--smoke` for 20 days of 300 rows, `--with-loadtest` to also run `loadtest/run.py` when Docker is up). `setup` installs the `dev` and `serving` extras, because the demo starts the API. `check-links` (`scripts/check_links.py`) checks relative links and heading anchors in the README and `docs/`. `check-repo` (`scripts/check_repo.py`) fails when git tracks, or would pick up on the next `git add .`, a file over 1 MB, an `.env`, data or model binaries, or a credential pattern; CI runs it.
 
 ## 13. Testing strategy
 

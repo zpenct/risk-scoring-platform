@@ -1,0 +1,144 @@
+# Risk Scoring Platform
+
+A fraud risk scoring platform built on the public IEEE-CIS Fraud dataset. It scores card transactions in two ways and puts the checks around the model that a production team would want: a release gate, drift monitoring, a rollout with rollback, and a read-only analyst agent. The point of the repo is platform engineering, not model accuracy.
+
+- **Batch:** an Airflow pipeline builds features, scores one day, and publishes to a warehouse (DuckDB by default, BigQuery sandbox opt-in). Every task overwrites its date partition, so re-running a date gives the same result.
+- **Online:** a FastAPI service with a Redis response cache, a Redis card history, deadlines, and a degraded answer instead of an error when Redis is down.
+- **Release gate:** a candidate model is rejected if feature parity, champion comparison, threshold, distribution or leakage checks fail. Each run writes a Markdown report.
+- **Drift and rollout:** daily PSI per feature and for the score, shadow then canary then full rollout, rollback by changing one file.
+- **Agent:** an MCP server with four read-only tools and a small agent that must cite the tool output it used.
+
+**Status.** `make test` passes offline (591 tests, 2 skipped Airflow tests that only run inside the Airflow container). One thing has not been run: a live BigQuery load (it needs your own GCP project; the backend is tested against a fake client). Details and every number below: [`docs/RESULTS.md`](docs/RESULTS.md).
+
+## Architecture
+
+```mermaid
+flowchart LR
+  FEAT["riskplat.features<br/>one shared code path"]
+
+  subgraph Batch["Batch path (Airflow, daily)"]
+    A["raw or synthetic data"] --> B["build_features"] --> C["batch_predict<br/>models/CURRENT"] --> D["publish_to_warehouse"] --> E["quality_check"]
+    D --> W[("warehouse<br/>DuckDB or BigQuery<br/>date partitions")]
+    W --> F["drift_monitor<br/>PSI vs training split"]
+    F --> W
+  end
+
+  subgraph Online["Online path (FastAPI)"]
+    R["POST /score"] --> V["validate"] --> H{"Redis cache hit?"}
+    H -- yes --> X["answer, cached=true"]
+    H -- no --> Y["card history from Redis<br/>50 ms deadline, fallback 0"] --> Z["features + model"] --> X2["answer, write cache"]
+  end
+
+  subgraph Release["Release path"]
+    T["train v2"] --> G["release gate + report"] --> S["shadow"] --> K["canary 10%"] --> P["CURRENT = v2"]
+    P -. rollback .-> Q["CURRENT = v1"]
+  end
+
+  subgraph Agent["Agent path (read-only)"]
+    U["analyst question"] --> L["LLM agent"] --> M["MCP server, 4 tools"]
+    M --> W
+    M --> MD["models/"]
+  end
+
+  FEAT -.- B
+  FEAT -.- Z
+  FEAT -.- T
+```
+
+Training, batch scoring and online scoring all import `riskplat.features`, so a feature has one definition (no train/serve skew). The release gate proves it by comparing the batch and online feature paths on 500 rows.
+
+**Data and calendar.** IEEE-CIS has no real dates, only `TransactionDT` in seconds. The repo maps `day_index = TransactionDT // 86400` to a synthetic calendar starting 2017-12-01 (decision D3). Splits are by time: train days 0-119, validation 120-149, test 150-181. Random splits are never used for evaluation. The offline demo uses a synthetic generator with the same columns and about 3.5% fraud.
+
+## Run it
+
+Needs Python 3.12 and `make`. No GCP account, API key or Docker for the demo.
+
+```powershell
+git clone <repo> ; cd risk-scoring-platform
+make setup        # creates .venv, installs the package with the dev and serving extras
+make demo         # about 70 s on a laptop; ends with DEMO PASS or DEMO FAIL
+```
+
+`make demo` generates synthetic data, trains v1 and v2, runs the release gate, backfills the 32 test days with simulated drift, computes drift, and sends a scripted sample of requests to the API (in-process, in-memory Redis) to show a cache hit, a rejected request and the degraded path. It works in `data/demo/` and does not touch your `models/`, `data/` or Redis. `make demo DEMO_ARGS=--smoke` runs a 20-day version in about 20 s.
+
+| Target | What it does |
+|---|---|
+| `make lint`, `make test` | ruff and pytest, offline |
+| `make data-synth`, `make data-check` | generate synthetic data, validate the loaded data source |
+| `make train`, `make validate` | train v1 and v2, run the release gate for v2 |
+| `make backfill`, `make drift` | score the test days (Airflow if running, else a CLI loop), compute PSI |
+| `make up`, `make down` | Docker Compose: Airflow, Postgres, Redis, API |
+| `make serve`, `make loadtest` | run the API locally, run the Locust scenarios against the compose stack |
+| `make mcp`, `make agent`, `make agent-eval` | MCP server, analyst agent, 10-question evaluation (need `LLM_API_KEY`) |
+| `make bq-check` | live BigQuery smoke test (needs your GCP project) |
+| `make check-links` | check relative links in the Markdown files |
+
+Real data, BigQuery and the agent are opt-in; how to set them up is in [`docs/SETUP.md`](docs/SETUP.md).
+
+## Results (summary)
+
+Real IEEE-CIS data, time split, cost ratio FN:FP = 10:1 (an assumption). Source: `reports/releases/v2-vs-v1.md` and the `metadata.json` that `make train` writes for each model.
+
+| Model | Val PR-AUC | Test PR-AUC | Threshold | Test cost |
+|---|---|---|---|---|
+| v1 logistic regression | 0.251 | 0.186 | 0.105 | 26,913 |
+| v2 LightGBM | 0.579 | 0.513 | 0.073 | 16,539 |
+| block nothing | | | | 32,130 |
+
+Test base rate is 3.48%. Cost is false negatives x 10 + false positives x 1 on the test split.
+
+**Release gate** (`reports/releases/v2-vs-v1.md`): v2 vs v1 passes with 0 failed blockers and one warning. The warning is the time-vs-random-split check: a random split would have scored 0.638 PR-AUC against 0.501 for the time split, so a random split would have overstated quality. The gate also rejects a deliberately leaky candidate and a candidate trained on shuffled labels (tests in `tests/integration/test_release_gate.py`).
+
+**Caching and p95** (`reports/loadtest/loadtest-20261206T171452Z.md`; Windows 11 laptop, i9-11900H, 16 threads, 15.7 GiB; Locust, API and Redis on the same machine; 20 users, about 20 requests per second, 60 s per scenario; real data, model v1):
+
+| Scenario | p50 ms | p95 ms | p99 ms | Failed | Degraded |
+|---|---|---|---|---|---|
+| A: cache off | 32.3 | 136.7 | 239.2 | 8 of 1020 (503) | 0% |
+| B: cache on, 29% cache hits | 28.3 | 110.3 | 224.6 | 4 of 1066 (503) | 0% |
+| C: cache on, Redis stopped mid-run | 28.7 | 142.7 | 207.9 | 0 | 64% |
+
+The cache lowered p95 from 136.7 to 110.3 ms. The target (p95 under 100 ms) was **not** met in this run. After Redis stopped, all 658 requests were answered 200 with `degraded: true`. The 503 answers in A and B came from a short stall of the shared laptop, not from Redis.
+
+**Drift** (synthetic data, simulated drift on the last 7 test days, from `make demo`): `transaction_amt` was `critical` on 7 of 7 simulated days with PSI 1.1 to 1.5, and none of the 25 clean days was `critical`. These rows are labelled `simulated` in `drift_daily`. The score PSI was `warn` on 5 and `critical` on only 2 of the 7 simulated days, because the logistic model reacts moderately to larger amounts. On the real data without simulation, 3 of 32 days are `critical` (2018-05-13, 05-20, 05-21). That is natural shift in the dataset.
+
+**Agent** (`reports/agent/eval-20261206T212225Z.md`): 10 of 10 questions passed the mechanical checks with DeepSeek `deepseek-flash`, one run, real data. The checks cannot judge correctness; the report holds every answer, and one answer (q04) contains a small counting error that the checks did not catch.
+
+**BigQuery:** not run. The backend is tested only against a fake client (21 tests). Nothing in this README claims a live BigQuery result.
+
+## Limitations and assumptions
+
+- The calendar is synthetic (D3). Dates in reports are not real transaction dates.
+- The 10:1 cost ratio is an assumption, not business data. The threshold depends on it.
+- Latency numbers come from one laptop that also ran the load generator. Read the relative change, not the absolute values. One API process handles roughly 30 to 45 requests per second there.
+- Drift in the demo and in the drift example is simulated and labelled as such. The real-data drift rows are natural shift and were not investigated.
+- v2 overfits the training split (PR-AUC 0.89 train vs 0.58 validation on real data). It was not tuned (D6).
+- The demo uses an in-memory Redis. Real Redis behaviour is covered by the Docker load test only.
+- BigQuery sandbox tables expire after 60 days and the sandbox has no streaming; both facts come from Google's documentation at the time of writing and should be re-checked.
+- Airflow runs riskplat tasks in a second virtualenv because the Airflow constraints and riskplat need different pandas versions (D26).
+- The agent eval is small (10 questions, one run) and uses a paid third-party model.
+
+## Development
+
+`make lint` (ruff), `make test` (pytest, offline), `make check-repo` (no secrets, data or large files in git) and `make check-links` (relative links in the Markdown files) are what CI runs. The rules that keep the platform honest:
+
+- **One feature code path.** Training, batch and online scoring import `riskplat.features`; feature logic exists nowhere else.
+- **Idempotent batch tasks.** A task overwrites its date partition and never appends.
+- **Time-based splits only.** No random split for evaluation, no information from after the prediction time.
+- **Offline by default.** `make demo`, `make test` and CI need no network, GCP account or LLM key.
+- **No secrets and no data in git.** Settings live in `config/default.yaml` and environment variables; add new ones to `.env.example` with an empty value.
+- **Numbers come from real runs.** A metric in the docs states the hardware, whether the data was real or synthetic, and labels simulated drift as simulated.
+
+## Documents
+
+| File | Purpose |
+|---|---|
+| [`docs/RESULTS.md`](docs/RESULTS.md) | Full result tables and where each number comes from |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Components, schemas, API contract, configuration |
+| [`docs/DECISIONS.md`](docs/DECISIONS.md) | Design decisions with reasons |
+| [`docs/SERVING.md`](docs/SERVING.md) | API usage, settings, load test |
+| [`docs/RUNBOOK.md`](docs/RUNBOOK.md) | Validate, shadow, canary, promote, roll back |
+| [`docs/SETUP.md`](docs/SETUP.md) | Optional setup: Docker, real data, BigQuery, LLM key |
+
+## Tech stack
+
+Python 3.12, pandas, scikit-learn, LightGBM, DuckDB, Apache Airflow 2.11 (Docker Compose, LocalExecutor, Postgres), Google BigQuery (sandbox, opt-in), FastAPI, Redis, Locust, MCP Python SDK, DeepSeek through the Anthropic SDK (opt-in), pytest, ruff, GitHub Actions.
