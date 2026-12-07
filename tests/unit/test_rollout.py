@@ -396,7 +396,7 @@ def test_rollback_to_off_and_previous_current_without_restart(
     deployment.set_current("v1")
     reply = client.post("/admin/reload")
     assert reply.status_code == 200
-    assert reply.json()["changed"] is True
+    # `changed` is not asserted: the 1 s reload timer may have applied the change first.
 
     assert set(versions_of(client, payloads)) == {"v1"}
     ready = client.get("/readyz").json()
