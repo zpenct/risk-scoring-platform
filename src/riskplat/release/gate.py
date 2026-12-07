@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal
@@ -155,6 +155,55 @@ class GateResult:
     def exit_code(self) -> int:
         return 0 if self.passed else 1
 
+    def to_dict(self) -> dict[str, Any]:
+        """A JSON-safe copy, for passing the result between Airflow tasks."""
+        return {
+            "candidate": self.candidate,
+            "champion": self.champion,
+            "checks": [asdict(check) for check in self.checks],
+            "summary": _plain(self.summary),
+            "report_path": None if self.report_path is None else str(self.report_path),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> GateResult:
+        """Inverse of ``to_dict``."""
+        report = data.get("report_path")
+        return cls(
+            candidate=data["candidate"],
+            champion=data["champion"],
+            checks=[Check(**check) for check in data["checks"]],
+            summary=data["summary"],
+            report_path=None if report is None else Path(report),
+        )
+
+
+def _plain(value: Any) -> Any:
+    """Copy of ``value`` with NumPy numbers and paths turned into plain Python values."""
+    if isinstance(value, dict):
+        return {str(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(item) for item in value]
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, Path):
+        return str(value)
+    return value
+
+
+def resolve_champion(value: str | None, models_dir: Path) -> str | None:
+    """The version to compare with: ``value``, or ``models/CURRENT`` when it is empty.
+
+    ``"none"`` (any case) means a first release with no champion. A missing ``CURRENT`` also
+    gives ``None``.
+    """
+    if value is None or not value.strip():
+        try:
+            return get_current(models_dir)
+        except RegistryError:
+            return None
+    return None if value.strip().lower() == "none" else value.strip()
+
 
 def _check_name(fn: Callable[..., Any]) -> str:
     return getattr(fn, "__name__", "check").removeprefix("check_")
@@ -274,14 +323,7 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         logger.error("gate_config_invalid reason=%s", exc)
         return 1
-    champion: str | None
-    if args.champion is None:
-        try:
-            champion = get_current(cfg.models_dir)
-        except RegistryError:
-            champion = None
-    else:
-        champion = None if args.champion.lower() == "none" else args.champion
+    champion = resolve_champion(args.champion, cfg.models_dir)
     return run_gate(args.candidate, champion, cfg).exit_code
 
 

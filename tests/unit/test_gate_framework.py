@@ -1,11 +1,13 @@
+import json
 import logging
 
+import numpy as np
 import pytest
 
 from riskplat.release import checks as checks_module
 from riskplat.release import gate as gate_module
-from riskplat.release.gate import Check, GateContext, run_gate
-from riskplat.release.report import report_path
+from riskplat.release.gate import Check, GateContext, GateResult, resolve_champion, run_gate
+from riskplat.release.report import render_report, report_path
 
 
 def _ok(ctx: GateContext) -> Check:
@@ -158,3 +160,40 @@ def test_cli_exit_codes_follow_the_checks(
     assert "verdict=FAIL" in caplog.text
     # With no --champion the gate compares with models/CURRENT, which is v1 after training.
     assert "champion=v1" in caplog.text
+
+
+def test_result_survives_a_json_round_trip_and_renders_the_same_report(small_world) -> None:
+    """Airflow passes the result between tasks as JSON; the report must not change on the way."""
+    result = _run(small_world, [_ok, _warn, _blocker, _skipped], write_report=False)
+    assert result.report_path is None
+
+    data = json.loads(json.dumps(result.to_dict()))
+    rebuilt = GateResult.from_dict(data)
+
+    assert rebuilt.candidate == result.candidate and rebuilt.champion == result.champion
+    assert rebuilt.checks == result.checks
+    assert rebuilt.exit_code == result.exit_code == 1
+    assert [c.name for c in rebuilt.failed_blockers] == ["blocker_check"]
+    assert render_report(rebuilt) == render_report(result)
+
+
+def test_to_dict_turns_numpy_numbers_into_plain_numbers() -> None:
+    result = GateResult(
+        candidate="v2",
+        champion=None,
+        summary={"models": {"v2": {"threshold": np.float64(0.07), "n": np.int64(3)}}},
+    )
+    data = result.to_dict()
+    json.dumps(data)  # raises for NumPy scalars
+    assert data["summary"]["models"]["v2"] == {"threshold": 0.07, "n": 3}
+
+
+def test_resolve_champion(small_world, tmp_path) -> None:
+    models = small_world.models_dir
+    assert resolve_champion(None, models) == "v1"  # models/CURRENT
+    assert resolve_champion("", models) == "v1"
+    assert resolve_champion("  ", models) == "v1"
+    assert resolve_champion("v2", models) == "v2"
+    assert resolve_champion("none", models) is None
+    assert resolve_champion("NONE", models) is None
+    assert resolve_champion(None, tmp_path) is None  # no CURRENT file: first release

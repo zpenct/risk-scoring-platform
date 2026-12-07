@@ -21,8 +21,8 @@ DEMO_ARGS ?=
 # Address of `make serve`.
 API_HOST ?= 127.0.0.1
 API_PORT ?= 8000
-# Usage: $(call not_implemented,<phase number>)
-not_implemented = $(PY) -c "import sys; print('not implemented yet (phase $(1))'); sys.exit(1)"
+# Extra arguments of `make release`, for example RELEASE_ARGS="--candidate v2 --champion none".
+RELEASE_ARGS ?=
 
 .PHONY: setup lint test data-synth data-check train validate release up down backfill serve \
 	loadtest drift mcp agent agent-eval demo bq-check check-links check-repo
@@ -41,8 +41,6 @@ test:
 data-synth:
 	$(PY) -m riskplat.data.synthetic
 
-# Targets below are added by later tasks. Each one is replaced in the phase noted.
-
 data-check:
 	$(PY) -m riskplat.data.ingest
 
@@ -52,8 +50,9 @@ train:
 validate:
 	$(PY) -m riskplat.release.gate
 
+# Runs the model_release DAG in the Airflow container (make up first). Without Airflow use make validate.
 release:
-	@$(call not_implemented,5)
+	$(PY) -m riskplat.release.airflow_run $(RELEASE_ARGS)
 
 up:
 	docker compose up -d --build --wait
