@@ -12,37 +12,50 @@ A fraud risk scoring platform built on the public IEEE-CIS Fraud dataset. It sco
 
 ## Architecture
 
+**Batch path** (Airflow, one run per day). Every task overwrites its date partition, so a rerun gives the same result.
+
 ```mermaid
-flowchart LR
-  FEAT["riskplat.features<br/>one shared code path"]
+graph LR
+  A["raw or synthetic data"] --> B["build_features"]
+  B --> C["batch_predict"]
+  C --> D["publish_to_warehouse"]
+  D --> E["quality_check"]
+  D --> W["warehouse, one partition per day"]
+  W --> F["drift_monitor"]
+  F --> W
+```
 
-  subgraph Batch["Batch path (Airflow, daily)"]
-    A["raw or synthetic data"] --> B["build_features"] --> C["batch_predict<br/>models/CURRENT"] --> D["publish_to_warehouse"] --> E["quality_check"]
-    D --> W[("warehouse<br/>DuckDB or BigQuery<br/>date partitions")]
-    W --> F["drift_monitor<br/>PSI vs training split"]
-    F --> W
-  end
+**Online path** (FastAPI). Redis problems give a degraded answer, never an error.
 
-  subgraph Online["Online path (FastAPI)"]
-    R["POST /score"] --> V["validate"] --> H{"Redis cache hit?"}
-    H -- yes --> X["answer, cached=true"]
-    H -- no --> Y["card history from Redis<br/>50 ms deadline, fallback 0"] --> Z["features + model"] --> X2["answer, write cache"]
-  end
+```mermaid
+graph LR
+  R["POST /score"] --> V["validate"]
+  V --> H{"cache hit?"}
+  H -->|yes| X["answer, cached"]
+  H -->|no| Y["card history from Redis"]
+  Y --> Z["features + model"]
+  Z --> X2["answer, write cache"]
+```
 
-  subgraph Release["Release path"]
-    T["train v2"] --> G["release gate + report"] --> S["shadow"] --> K["canary 10%"] --> P["CURRENT = v2"]
-    P -. rollback .-> Q["CURRENT = v1"]
-  end
+**Release path.** The gate must pass before a model is shadowed, canaried and promoted. Rollback is one file.
 
-  subgraph Agent["Agent path (read-only)"]
-    U["analyst question"] --> L["LLM agent"] --> M["MCP server, 4 tools"]
-    M --> W
-    M --> MD["models/"]
-  end
+```mermaid
+graph LR
+  T["train v2"] --> G["release gate + report"]
+  G --> S["shadow"]
+  S --> K["canary 10%"]
+  K --> P["CURRENT = v2"]
+  P -.->|rollback| Q["CURRENT = v1"]
+```
 
-  FEAT -.- B
-  FEAT -.- Z
-  FEAT -.- T
+**Agent path** (read-only).
+
+```mermaid
+graph LR
+  U["analyst question"] --> L["LLM agent"]
+  L --> M["MCP server, 4 read-only tools"]
+  M --> W["warehouse"]
+  M --> MD["models/"]
 ```
 
 Training, batch scoring and online scoring all import `riskplat.features`, so a feature has one definition (no train/serve skew). The release gate proves it by comparing the batch and online feature paths on 500 rows.
