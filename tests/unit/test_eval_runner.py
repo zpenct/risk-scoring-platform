@@ -279,7 +279,7 @@ def test_without_a_key_the_eval_skips_with_a_message(
     monkeypatch.setattr(agent_eval, "load_config", lambda: load_config(env={}))
     assert agent_eval.main(["--skip-if-no-key"]) == 0
     out = capsys.readouterr().out
-    assert "skipped" in out and "LLM_API_KEY" in out and "M4" in out
+    assert "skipped" in out and "LLM_API_KEY" in out and "SETUP.md" in out
     assert agent_eval.main([]) == 1  # without the flag the missing key is a failure
     assert "skipped" in capsys.readouterr().out
 

@@ -1,7 +1,7 @@
 """BigQuery warehouse (opt-in: ``WAREHOUSE_BACKEND=bigquery``).
 
 Needs the ``bigquery`` extra, ``GCP_PROJECT`` and credentials (``GOOGLE_APPLICATION_CREDENTIALS``
-or ``gcloud auth application-default login``). Setup is in docs/SETUP.md (M3).
+or ``gcloud auth application-default login``). Setup is in docs/SETUP.md (section BigQuery sandbox).
 
 * Tables are day-partitioned on ``score_date`` and created on first write.
 * ``write_partition`` is a load job into ``table$YYYYMMDD`` with ``WRITE_TRUNCATE``: the partition
@@ -92,7 +92,7 @@ class BigQueryWarehouse:
         if not cfg.gcp_project:
             raise WarehouseError(
                 "WAREHOUSE_BACKEND=bigquery needs GCP_PROJECT (your Google Cloud project id). "
-                "Set it in .env; see docs/SETUP.md (M3)."
+                "Set it in .env; see docs/SETUP.md (section BigQuery sandbox)."
             )
         credentials = cfg.google_application_credentials
         try:
@@ -160,7 +160,7 @@ class BigQueryWarehouse:
         except NotFound as exc:
             raise WarehouseError(
                 f"Dataset {self.project}.{self.dataset} does not exist. Create it first "
-                f"(BQ_DATASET={self.dataset}); see docs/SETUP.md (M3)."
+                f"(BQ_DATASET={self.dataset}); see docs/SETUP.md (section BigQuery sandbox)."
             ) from exc
         logger.info("warehouse_table_created backend=bigquery table=%s", table_id)
 

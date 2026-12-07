@@ -1,8 +1,9 @@
-"""Live smoke test of the BigQuery backend (``make bq-check``). Needs a real project (M3).
+"""Live smoke test of the BigQuery backend (``make bq-check``).
 
-Writes a tiny partition twice into a scratch table, checks that exactly one copy remains, reads
-it back and deletes the scratch table. It never touches ``features_daily`` or
-``predictions_daily``. The run date is today (UTC) because the sandbox expires old partitions.
+Needs a real GCP project (see docs/SETUP.md). Writes a tiny partition twice into a scratch
+table, checks that exactly one copy remains, reads it back and deletes the scratch table. It
+never touches ``features_daily`` or ``predictions_daily``. The run date is today (UTC) because
+the sandbox expires old partitions.
 """
 
 from __future__ import annotations

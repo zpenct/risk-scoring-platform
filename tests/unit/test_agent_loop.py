@@ -359,7 +359,7 @@ def test_system_prompt_states_the_rules(needle: str) -> None:
 # ----- setup: key, base url, server
 
 
-def test_missing_key_message_points_to_the_manual_step() -> None:
+def test_missing_key_message_points_to_the_setup_guide() -> None:
     cfg = load_config(env={})
     with pytest.raises(AgentSetupError) as raised:
         require_api_key(cfg)
@@ -396,7 +396,7 @@ def test_cli_without_a_key_prints_a_clear_message(
     monkeypatch.setattr(cli, "load_config", lambda: load_config(env={}))
     assert cli.main(["--question", "Is the model drifting?"]) == 1
     err = capsys.readouterr().err
-    assert "LLM_API_KEY" in err and "SETUP.md" in err and "M4" in err
+    assert "LLM_API_KEY" in err and "SETUP.md" in err and "LLM API key" in err
 
 
 def test_real_sdk_sends_the_expected_http_request_to_the_configured_endpoint() -> None:

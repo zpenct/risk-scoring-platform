@@ -21,9 +21,8 @@ data/processed/
 data/*.duckdb
 data/*.duckdb.wal
 
-# Model artifacts (metadata.json may be committed)
-models/*/model.joblib
-models/*/encoders.joblib
+# Model artifacts (created by `make train`)
+models/
 
 # Generated runtime output
 reports/shadow/

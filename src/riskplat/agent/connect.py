@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 SERVER_MODULE = "riskplat.mcp_server.server"
 LLM_MAX_RETRIES = 2
 SECRET_ENV_VARS = ("LLM_API_KEY",)  # not passed to the MCP server process
-MANUAL_STEP = "docs/SETUP.md (step M4)"
+SETUP_HINT = "docs/SETUP.md (section LLM API key)"
 
 
 class AgentSetupError(Exception):
@@ -36,7 +36,7 @@ def require_api_key(cfg: Config) -> str:
     if not key.strip():
         raise AgentSetupError(
             "LLM_API_KEY is not set, so the agent cannot call the language model. "
-            f"Create a key and put it in .env as described in {MANUAL_STEP}. "
+            f"Create a key and put it in .env as described in {SETUP_HINT}. "
             "The MCP server and its tests do not need a key."
         )
     return key.strip()

@@ -41,7 +41,7 @@ EXAMPLE_REQUEST_PATH = PROJECT_ROOT / "docs" / "examples" / "score_request.json"
 EXAMPLE_PLACEHOLDER = "{score_request_example}"
 REPORT_DIR = "agent"
 SKIP_MESSAGE = (
-    "agent-eval skipped: LLM_API_KEY is not set (see docs/SETUP.md, step M4). "
+    "agent-eval skipped: LLM_API_KEY is not set (see docs/SETUP.md, section LLM API key). "
     "No questions were sent."
 )
 IGNORED_NUMBER_MAX_DIGITS = 2  # whole numbers up to this many digits (counts, ranks) are ignored

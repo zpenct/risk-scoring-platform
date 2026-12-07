@@ -77,7 +77,7 @@ def test_missing_real_file_is_actionable(tmp_path: Path) -> None:
     message = str(info.value)
     assert TRANSACTION_FILE in message
     assert "SETUP.md" in message
-    assert "M2" in message
+    assert "Real data" in message
 
 
 def test_missing_identity_file_is_actionable(tmp_path: Path, small: pd.DataFrame) -> None:

@@ -25,8 +25,8 @@ TRANSACTION_FILE = "train_transaction.csv"
 IDENTITY_FILE = "train_identity.csv"
 IDENTITY_SCHEMA_COLUMNS = ["DeviceType"]
 TRANSACTION_SCHEMA_COLUMNS = [c for c in schema.RAW_COLUMNS if c not in IDENTITY_SCHEMA_COLUMNS]
-MANUAL_STEPS_HINT = (
-    "See docs/SETUP.md (M2) to download the IEEE-CIS files into data/raw/, "
+SETUP_HINT = (
+    "See docs/SETUP.md (section Real data) to download the IEEE-CIS files into data/raw/, "
     "or set DATA_SOURCE=synthetic."
 )
 
@@ -41,7 +41,7 @@ def _normalize_column(name: str) -> str:
 
 def _read_csv(path: Path, wanted: list[str]) -> pd.DataFrame:
     if not path.is_file():
-        raise DataError(f"Missing file: {path}. {MANUAL_STEPS_HINT}")
+        raise DataError(f"Missing file: {path}. {SETUP_HINT}")
     wanted_set = set(wanted)
     try:
         df = pd.read_csv(path, usecols=lambda name: _normalize_column(name) in wanted_set)
@@ -50,7 +50,7 @@ def _read_csv(path: Path, wanted: list[str]) -> pd.DataFrame:
     df.columns = [_normalize_column(c) for c in df.columns]
     missing = [c for c in wanted if c not in df.columns]
     if missing:
-        raise DataError(f"{path.name} is missing required columns: {missing}. {MANUAL_STEPS_HINT}")
+        raise DataError(f"{path.name} is missing required columns: {missing}. {SETUP_HINT}")
     return df
 
 
