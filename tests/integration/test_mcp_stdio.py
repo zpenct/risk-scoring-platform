@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -200,21 +201,36 @@ def test_server_exits_cleanly_when_the_client_closes_stdin(server_config: Path) 
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
     ]
-    process = subprocess.run(
+    process = subprocess.Popen(
         server_command(server_config),
-        input="\n".join(json.dumps(m) for m in messages) + "\n",
-        capture_output=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         env=clean_environment(),
-        timeout=TIMEOUT_SECONDS,
-        check=False,
     )
-    assert process.returncode == 0, process.stderr
-    replies = [json.loads(line) for line in process.stdout.splitlines() if line.strip()]
+    watchdog = threading.Timer(TIMEOUT_SECONDS, process.kill)  # a hung server must not hang pytest
+    watchdog.start()
+    try:
+        assert process.stdin is not None and process.stdout is not None
+        process.stdin.write("\n".join(json.dumps(m) for m in messages) + "\n")
+        process.stdin.flush()
+        # Close stdin only after both answers arrived. Closing it right after writing races with
+        # the server: it may stop on end-of-input before it answers the last request.
+        replies = [json.loads(process.stdout.readline()) for _ in range(2)]
+        process.stdin.close()
+        returncode = process.wait()
+        leftover = process.stdout.read()
+        stderr = process.stderr.read() if process.stderr else ""
+    finally:
+        watchdog.cancel()
+        process.kill()
+    assert returncode == 0, stderr
+    assert leftover.strip() == ""  # nothing but protocol messages on stdout
     assert [r["id"] for r in replies] == [1, 2]
     assert {t["name"] for t in replies[1]["result"]["tools"]} == EXPECTED_TOOLS
-    assert "Traceback" not in process.stderr
+    assert "Traceback" not in stderr
 
 
 def test_server_with_a_broken_config_fails_with_a_message(tmp_path: Path) -> None:
