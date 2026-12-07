@@ -32,3 +32,6 @@ reports/shadow/
 airflow/logs/
 logs/
 reports/loadtest/raw/
+
+# Work folder of `make demo`
+data/demo/

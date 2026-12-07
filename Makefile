@@ -16,6 +16,8 @@ PY := $(if $(wildcard $(VENV_PY)),$(VENV_PY),python)
 LOADTEST_ARGS ?=
 # Extra arguments of `make agent-eval`, for example AGENT_EVAL_ARGS="--only q03-drift-on-date" or --skip-if-no-key (CI).
 AGENT_EVAL_ARGS ?=
+# Extra arguments of `make demo`: --smoke (20 days, seconds) or --with-loadtest (needs Docker).
+DEMO_ARGS ?=
 # Address of `make serve`.
 API_HOST ?= 127.0.0.1
 API_PORT ?= 8000
@@ -28,7 +30,7 @@ not_implemented = $(PY) -c "import sys; print('not implemented yet (phase $(1))'
 # Creates .venv only if it does not exist (Windows refuses to overwrite a running python.exe).
 setup:
 	$(if $(wildcard $(VENV_PY)),,python -m venv .venv)
-	$(VENV_PY) -m pip install -e ".[dev]"
+	$(VENV_PY) -m pip install -e ".[dev,serving]"
 
 lint:
 	$(PY) -m ruff check .
@@ -84,4 +86,4 @@ agent-eval:
 	$(PY) -m riskplat.agent.eval $(AGENT_EVAL_ARGS)
 
 demo:
-	@$(call not_implemented,7)
+	$(PY) scripts/demo.py $(DEMO_ARGS)
