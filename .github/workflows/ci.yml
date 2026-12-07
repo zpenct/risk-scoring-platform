@@ -1,37 +1,50 @@
 name: CI
-
 on:
   push:
   pull_request:
-
 permissions:
   contents: read
-
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
-
-      # Extras (agent, loadtest) are added here when code needs them. The bigquery extra only
-      # runs the mocked unit tests (no network, no credentials). The serving tests use fakeredis,
-      # so no Redis service container is needed. No secrets or cloud access needed.
+      # Extras: the bigquery extra only runs the mocked unit tests (no network, no credentials).
+      # The serving tests and the demo use fakeredis, so no Redis service container is needed.
+      # The loadtest extra and Docker are not needed. No secrets or cloud access anywhere.
       - name: Install
         run: pip install -e ".[dev,bigquery,serving,agent]"
-
+      # The same commands a developer runs locally.
       - name: Lint
-        run: ruff check .
-
-      - name: Test
-        run: pytest -q
+        run: make lint
+      - name: Test (unit and integration, offline)
+        run: make test
+      - name: Repository hygiene (no secrets, no data, no large files)
+        run: make check-repo
+      - name: Markdown links
+        run: make check-links
+  demo:
+    # A fresh checkout, `make setup` then `make demo` on the reduced dataset: the path a new
+    # reader follows. The full demo runs the same code with 182 days instead of 20.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Set up
+        run: make setup
+      - name: Demo (reduced dataset)
+        run: make demo DEMO_ARGS=--smoke
