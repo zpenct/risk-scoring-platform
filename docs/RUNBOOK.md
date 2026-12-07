@@ -32,6 +32,8 @@ With `make serve` on the host you can use `curl.exe -s -X POST http://127.0.0.1:
 make validate
 ```
 
+The same gate runs as an Airflow DAG with `make release` (Airflow must be up, see `make up`; it runs the `model_release` DAG in the scheduler container) or from the Airflow UI with "Trigger DAG w/ config". Both write the same report and fail when a blocking check fails. Neither changes `models/CURRENT`.
+
 **Go** only if it exits 0 and writes a report in `reports/releases/` whose verdict is PASS (parity, PR-AUC not worse than the champion, lower cost on test, leakage checks). Any failed check: stop, fix the candidate, do not continue.
 
 ## 2. Shadow

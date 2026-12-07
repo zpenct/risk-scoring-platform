@@ -64,6 +64,8 @@ The gate is also tested against bad candidates (`tests/integration/test_release_
 
 On synthetic data (`make demo`) the same gate passes with 0 blockers and 0 warnings.
 
+The gate also ran as the `model_release` Airflow DAG (`make release`, scheduler container, real data, v2 against v1, about 5 minutes). Both tasks succeeded and the regenerated report had the same metrics and verdict; only the timestamp and the git commit (the container has no git, so it says `unknown`) differed. A run with a candidate that does not exist (`--candidate v9`) wrote a FAIL report with the failed `load_inputs` check, failed the DAG run and made `make release` exit non-zero.
+
 ## 4. Batch pipeline
 
 Real data, `make backfill` over the 32 test days (2018-04-30 to 2018-05-31) with model v1. Query on `data/warehouse.duckdb`:
@@ -183,4 +185,4 @@ The API latencies the demo prints come from an in-process test client with a fak
 | Warehouse row counts | `SELECT count(*) FROM predictions_daily` on `data/warehouse.duckdb` (after `make backfill`) |
 | Simulated drift table, synthetic metrics, demo checks | `make demo` (writes `data/demo/reports/drift/drift_summary.md`, `data/demo/reports/releases/v2-vs-v1.md`) |
 | Agent evaluation | `reports/agent/eval-20261206T212225Z.md` (`make agent-eval`) |
-| Test counts | `make test` (591 passed, 2 skipped, Windows 11; the 2 skipped are Airflow tests that run only inside the Airflow container) |
+| Test counts | `make test` (604 passed, 3 skipped, Windows 11; the 3 skipped are Airflow DagBag tests that need the Airflow environment; the `model_release` DagBag assertions were run as a script inside the scheduler container) |

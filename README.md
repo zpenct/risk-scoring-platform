@@ -8,7 +8,7 @@ A fraud risk scoring platform built on the public IEEE-CIS Fraud dataset. It sco
 - **Drift and rollout:** daily PSI per feature and for the score, shadow then canary then full rollout, rollback by changing one file.
 - **Agent:** an MCP server with four read-only tools and a small agent that must cite the tool output it used.
 
-**Status.** `make test` passes offline (591 tests, 2 skipped Airflow tests that only run inside the Airflow container). One thing has not been run: a live BigQuery load (it needs your own GCP project; the backend is tested against a fake client). Details and every number below: [`docs/RESULTS.md`](docs/RESULTS.md).
+**Status.** `make test` passes offline (604 tests, 3 skipped Airflow DAG tests that only run inside the Airflow container). One thing has not been run: a live BigQuery load (it needs your own GCP project; the backend is tested against a fake client). Details and every number below: [`docs/RESULTS.md`](docs/RESULTS.md).
 
 ## Architecture
 
@@ -66,6 +66,7 @@ make demo         # about 70 s on a laptop; ends with DEMO PASS or DEMO FAIL
 | `make lint`, `make test` | ruff and pytest, offline |
 | `make data-synth`, `make data-check` | generate synthetic data, validate the loaded data source |
 | `make train`, `make validate` | train v1 and v2, run the release gate for v2 |
+| `make release` | the same gate as the `model_release` Airflow DAG (needs `make up`) |
 | `make backfill`, `make drift` | score the test days (Airflow if running, else a CLI loop), compute PSI |
 | `make up`, `make down` | Docker Compose: Airflow, Postgres, Redis, API |
 | `make serve`, `make loadtest` | run the API locally, run the Locust scenarios against the compose stack |
