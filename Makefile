@@ -25,7 +25,7 @@ API_PORT ?= 8000
 not_implemented = $(PY) -c "import sys; print('not implemented yet (phase $(1))'); sys.exit(1)"
 
 .PHONY: setup lint test data-synth data-check train validate release up down backfill serve \
-	loadtest drift mcp agent agent-eval demo bq-check
+	loadtest drift mcp agent agent-eval demo bq-check check-links
 
 # Creates .venv only if it does not exist (Windows refuses to overwrite a running python.exe).
 setup:
@@ -87,3 +87,6 @@ agent-eval:
 
 demo:
 	$(PY) scripts/demo.py $(DEMO_ARGS)
+
+check-links:
+	$(PY) scripts/check_links.py
