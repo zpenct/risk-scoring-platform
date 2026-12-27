@@ -93,9 +93,6 @@ class QuestionResult:
         return [c for c in self.checks if not c.ok]
 
 
-# ----- question file
-
-
 def _strings(raw: dict[str, Any], key: str, where: str) -> tuple[str, ...]:
     value = raw.get(key, [])
     if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
@@ -165,9 +162,6 @@ def question_text(question: Question, example_path: Path = EXAMPLE_REQUEST_PATH)
         return question.question
     example = json.dumps(json.loads(example_path.read_text(encoding="utf-8")))
     return question.question.replace(EXAMPLE_PLACEHOLDER, example)
-
-
-# ----- checks
 
 
 def _normal(text: str) -> str:
@@ -248,9 +242,6 @@ def evaluate(question: Question, answer: AgentAnswer) -> list[Check]:
     for needle in question.must_not_contain:
         checks.append(Check(f"does not contain {needle!r}", _normal(needle) not in text))
     return checks
-
-
-# ----- run and report
 
 
 def fingerprint(cfg: Config) -> dict[str, str]:

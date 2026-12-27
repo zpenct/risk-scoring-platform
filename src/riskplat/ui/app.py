@@ -72,10 +72,6 @@ digraph {
 """
 
 
-# ---------------------------------------------------------------------------------------------
-# Configuration and shared resources
-
-
 def config_path() -> str | None:
     """Config file from the command line (after ``--``) or the session override (tests).
 
@@ -143,10 +139,6 @@ def cached_models(path: str | None, versions: tuple[str, ...]) -> pd.DataFrame:
     return data.model_table(get_tools(path), list(versions))
 
 
-# ---------------------------------------------------------------------------------------------
-# Small helpers
-
-
 def source_label(source: str | None) -> str:
     return DATA_SOURCE_LABEL.get(source or "", source or "unknown data")
 
@@ -175,10 +167,6 @@ def open_in_playground(path: str | None, transaction_id: int, day: Any) -> None:
 
 def pct(value: float) -> str:
     return f"{value:.2%}"
-
-
-# ---------------------------------------------------------------------------------------------
-# Pages
 
 
 def page_overview(path: str | None, cfg: Config, overview: data.Overview) -> None:

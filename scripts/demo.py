@@ -1,7 +1,7 @@
 """One-command demo of the whole platform. Offline: synthetic data, DuckDB, in-memory Redis.
 
-    make demo                      # full size: 182 days x 300 rows, about a few minutes
-    make demo DEMO_ARGS=--smoke    # 20 days x 50 rows, seconds (used by the smoke test and CI)
+    make demo                      # full size: 182 days x 300 rows, about 70 s
+    make demo DEMO_ARGS=--smoke    # 20 days x 300 rows, about 20 s (smoke test and CI)
 
 Steps: generate data, train v1 and v2, run the release gate for v2, backfill the test days with
 simulated drift (the same code path as `make backfill` without Airflow), compute drift, then
@@ -112,10 +112,6 @@ class DemoResult:
         self.checks.append(Check(name, bool(ok), detail))
 
 
-# ---------------------------------------------------------------------------------------------
-# Setup
-
-
 def prepare_workdir(workdir: Path) -> None:
     """Empty ``workdir`` for a fresh run. Only a folder this script made (it has the marker file)
     or an empty one is deleted, so a wrong ``--workdir`` cannot remove someone's data."""
@@ -158,10 +154,6 @@ def timed(result: DemoResult, name: str, label: str, step: Callable[[], Any]) ->
     result.timings[name] = time.perf_counter() - started
     print(f"      done in {result.timings[name]:.1f} s", flush=True)
     return value
-
-
-# ---------------------------------------------------------------------------------------------
-# Steps
 
 
 def step_data(cfg: Config, profile: Profile, result: DemoResult) -> pd.DataFrame:
@@ -328,8 +320,7 @@ def step_api(cfg: Config, raw: pd.DataFrame, result: DemoResult) -> None:
     degraded_set = payloads[API_NEW_REQUESTS : API_NEW_REQUESTS + API_DEGRADED_REQUESTS]
     recovery_set = payloads[API_NEW_REQUESTS + API_DEGRADED_REQUESTS :]
 
-    # The guard logs a warning each time Redis fails. Here that is the point of the step, not a
-    # problem, so keep the demo output clean.
+    # Redis failures are expected in this step; silence the guard's warnings.
     redis_log = logging.getLogger("riskplat.serving.redis_io")
     previous_level = redis_log.level
     redis_log.setLevel(logging.ERROR)
@@ -420,10 +411,6 @@ def step_loadtest(enabled: bool, result: DemoResult) -> None:
     )
 
 
-# ---------------------------------------------------------------------------------------------
-# Summary
-
-
 def _metric_row(version: str, meta: dict[str, Any]) -> str:
     val, test = meta["metrics"]["val"], meta["metrics"]["test"]
     return (
@@ -509,10 +496,6 @@ def _display(path: Path) -> str:
         return str(path)
 
 
-# ---------------------------------------------------------------------------------------------
-# Entry point
-
-
 def run_demo(
     profile: Profile = FULL, workdir: Path = DEFAULT_WORKDIR, *, with_loadtest: bool = False
 ) -> DemoResult:
@@ -545,7 +528,7 @@ def run_demo(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Offline end-to-end demo of the platform.")
-    parser.add_argument("--smoke", action="store_true", help="tiny dataset (20 days, 50 rows/day)")
+    parser.add_argument("--smoke", action="store_true", help="20 days, 300 rows/day")
     parser.add_argument("--workdir", type=Path, default=DEFAULT_WORKDIR, help="default data/demo")
     parser.add_argument(
         "--with-loadtest", action="store_true", help="also run `loadtest/run.py` if Docker is up"

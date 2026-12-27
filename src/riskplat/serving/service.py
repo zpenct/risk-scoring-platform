@@ -41,9 +41,8 @@ from riskplat.serving.scorer import DECISION_BLOCK, ModelUnavailableError, Score
 
 logger = logging.getLogger(__name__)
 
-# One worker on purpose. Scoring is pandas and NumPy code that holds the GIL; measured in the
-# container, one thread scored 72 requests per second, two 62, four 30 and twenty 30 (docs/
-# DECISIONS.md D29). More threads only add contention, so requests queue for the one worker.
+# One worker: scoring is pandas and NumPy code that holds the GIL, so more threads only add
+# contention (D29). Requests queue for the one worker.
 INFERENCE_WORKERS = 1
 # Shadow comparisons wait in the same queue as requests. Beyond this many waiting, new ones are
 # dropped (and counted) so a slow challenger cannot build an unbounded backlog.

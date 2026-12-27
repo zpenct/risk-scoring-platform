@@ -48,7 +48,7 @@ def app(server_config: Path, monkeypatch: pytest.MonkeyPatch) -> AppTest:
     at.session_state["config_path"] = str(server_config)
     at.run()
     yield at
-    st.cache_resource.clear()  # closes nothing by itself; drops the playground
+    st.cache_resource.clear()
 
 
 def _go(at: AppTest, page: str) -> AppTest:

@@ -109,7 +109,7 @@ class BigQueryWarehouse:
                 client = bigquery.Client(project=cfg.gcp_project)
         except WarehouseError:
             raise
-        except Exception as exc:  # google.auth.exceptions.DefaultCredentialsError and friends
+        except Exception as exc:  # for example google.auth.exceptions.DefaultCredentialsError
             raise WarehouseError(
                 "No usable Google credentials. Set GOOGLE_APPLICATION_CREDENTIALS to a "
                 "service-account JSON key, or run `gcloud auth application-default login`. "

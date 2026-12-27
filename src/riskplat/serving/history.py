@@ -25,7 +25,7 @@ Events = list[tuple[float, float]]
 
 KEY_PREFIX = "card"
 # More than a card makes in 30 days in the real data except for a few outliers; for such a card
-# the oldest events fall out and the online mean can differ from the batch mean (documented).
+# the oldest events fall out and the online mean can differ from the batch mean.
 HISTORY_MAX_EVENTS = 2000
 # Wall-clock lifetime of a card key without new transactions.
 HISTORY_KEY_TTL_SECONDS = MEAN_WINDOW_SECONDS

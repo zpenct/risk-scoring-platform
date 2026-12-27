@@ -101,8 +101,7 @@ class Playground:
         )
         self._client = TestClient(app)
         self._client.__enter__()  # runs the app's startup: loads the model, warms it up
-        # The guard logs a warning on every failed Redis call; with the switch on that is the
-        # point, not a problem.
+        # Redis failures are expected while the switch is on; silence the guard's warnings.
         logging.getLogger("riskplat.serving.redis_io").setLevel(logging.ERROR)
 
     def close(self) -> None:

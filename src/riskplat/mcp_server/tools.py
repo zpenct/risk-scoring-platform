@@ -99,8 +99,6 @@ class AnalystTools:
         self._warehouse = warehouse
         self._scorers: dict[tuple[str, int], Scorer] = {}
 
-    # ----- plumbing
-
     @property
     def warehouse(self) -> Warehouse:
         if self._warehouse is None:
@@ -168,8 +166,6 @@ class AnalystTools:
                 "model_unavailable", f"No model could be loaded: {exc}", hint="Run `make train`."
             ) from None
         return self._scorers[key]
-
-    # ----- tools
 
     def score_transaction(self, transaction: dict[str, Any]) -> dict[str, Any]:
         """Score one raw transaction with the current model (no card history, no Redis)."""

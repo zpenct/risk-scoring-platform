@@ -34,8 +34,8 @@ jobs:
       - name: Markdown links
         run: make check-links
   demo:
-    # A fresh checkout, `make setup` then `make demo` on the reduced dataset: the path a new
-    # reader follows. The full demo runs the same code with 182 days instead of 20.
+    # Fresh checkout, `make setup`, then the demo on the reduced dataset (20 days instead
+    # of 182, same code).
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

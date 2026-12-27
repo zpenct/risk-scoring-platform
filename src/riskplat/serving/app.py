@@ -104,9 +104,8 @@ def create_app(
             else:
                 active = Rollout(config, config_loader=config_loader)
         active.start()  # loads and warms up the first models, then starts the reload thread
-        # A full garbage collection scans every object, and with the model loaded one took about
-        # 64 ms in the container (measured), pausing all requests. Objects that exist now live
-        # for the whole process, so keep them out of the scans (the next one then takes ~0 ms).
+        # Objects created at start-up live for the whole process; keep them out of the
+        # garbage collector's full scans, which otherwise pause every request.
         gc.collect()
         gc.freeze()
         client = redis_client if redis_client is not None else make_redis_client(config)
