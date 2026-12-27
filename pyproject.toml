@@ -51,6 +51,11 @@ ui = [
     "streamlit>=1.69,<2",
     "fakeredis>=2.41,<3",
 ]
+# The static results page (`make site`).
+site = [
+    "markdown>=3.11,<4",
+    "matplotlib>=3.11,<4",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

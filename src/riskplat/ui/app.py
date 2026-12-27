@@ -16,13 +16,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import altair as alt
 import pandas as pd
 import streamlit as st
 
 from riskplat.config import Config, ConfigError, load_config
 from riskplat.mcp_server.tools import AnalystTools, is_error
-from riskplat.ui import data
+from riskplat.ui import charts, data
 from riskplat.ui.playground import Playground
 
 PAGES = (
@@ -39,7 +38,6 @@ BODY_KEY = "playground_body"
 CHAT_KEY = "agent_chat"
 DATA_TTL_SECONDS = 60
 TOP_N_DEFAULT = 10
-STATUS_COLORS = {"ok": "#4c9f70", "warn": "#e0a030", "critical": "#d64545"}
 DATA_SOURCE_LABEL = {
     "real": "real data (IEEE-CIS)",
     "synthetic": "synthetic data",
@@ -229,19 +227,7 @@ def page_models(path: str | None, cfg: Config, overview: data.Overview) -> None:
         "about 3.5%, so accuracy would be misleading). Expected cost counts a missed fraud as "
         f"{table['cost_ratio'].iloc[0]:g} times a wrongly blocked transaction (an assumption)."
     )
-    chart = (
-        alt.Chart(table)
-        .mark_bar()
-        .encode(
-            x=alt.X("split:N", sort=list(data.SPLITS), title=None),
-            xOffset="version:N",
-            y=alt.Y("pr_auc:Q", title="PR-AUC"),
-            color=alt.Color("version:N"),
-            tooltip=["version", "split", alt.Tooltip("pr_auc:Q", format=".3f")],
-        )
-        .properties(height=260)
-    )
-    st.altair_chart(chart, width="stretch")
+    st.altair_chart(charts.pr_auc_by_split(table), width="stretch")
     shown = table[table["split"] != "train"][
         [
             "version",
@@ -267,7 +253,7 @@ def page_models(path: str | None, cfg: Config, overview: data.Overview) -> None:
             "pr_auc": st.column_config.NumberColumn(format="%.3f"),
             "recall_at_precision_90": st.column_config.NumberColumn(format="%.3f"),
             "threshold": st.column_config.NumberColumn(format="%.4f"),
-            "expected_cost": st.column_config.NumberColumn(format="%,.0f"),
+            "expected_cost": st.column_config.NumberColumn(format="localized"),
         },
     )
     train_rows = table[table["split"] == "train"][["version", "pr_auc"]]
@@ -306,21 +292,7 @@ def page_batch(path: str | None, cfg: Config, overview: data.Overview) -> None:
     if daily.empty:
         show_problems(overview)
         return
-    base = alt.Chart(daily).encode(x=alt.X("score_date:T", title=None))
-    bars = base.mark_bar(opacity=0.35).encode(y=alt.Y("scored:Q", title="Transactions"))
-    line = base.mark_line(point=True, color="#d64545").encode(
-        y=alt.Y("block_rate:Q", title="Blocked share", axis=alt.Axis(format="%")),
-        tooltip=[
-            alt.Tooltip("score_date:T"),
-            "scored",
-            "blocked",
-            alt.Tooltip("block_rate:Q", format=".2%"),
-        ],
-    )
-    st.altair_chart(
-        alt.layer(bars, line).resolve_scale(y="independent").properties(height=280),
-        width="stretch",
-    )
+    st.altair_chart(charts.daily_volume(daily), width="stretch")
     days = list(daily["score_date"])
     day = st.select_slider("Day", options=days, value=days[-1])
     top_n = st.number_input("How many", min_value=1, max_value=100, value=TOP_N_DEFAULT)
@@ -347,29 +319,6 @@ def page_batch(path: str | None, cfg: Config, overview: data.Overview) -> None:
     )
 
 
-def drift_heatmap(drift: pd.DataFrame) -> alt.Chart:
-    return (
-        alt.Chart(drift)
-        .mark_rect()
-        .encode(
-            x=alt.X("score_date:O", title=None, axis=alt.Axis(labelAngle=-60)),
-            y=alt.Y("feature:N", title=None),
-            color=alt.Color(
-                "status:N",
-                scale=alt.Scale(domain=list(STATUS_COLORS), range=list(STATUS_COLORS.values())),
-            ),
-            tooltip=[
-                "score_date",
-                "feature",
-                alt.Tooltip("psi:Q", format=".3f"),
-                "status",
-                "simulated",
-            ],
-        )
-        .properties(height=260)
-    )
-
-
 def page_drift(path: str | None, cfg: Config, overview: data.Overview) -> None:
     st.header("Drift")
     warn, critical = cfg.drift.warn_threshold, cfg.drift.critical_threshold
@@ -383,7 +332,7 @@ def page_drift(path: str | None, cfg: Config, overview: data.Overview) -> None:
     if drift.empty:
         st.warning("No drift results. Run `make drift` after `make backfill`.")
         return
-    st.altair_chart(drift_heatmap(drift), width="stretch")
+    st.altair_chart(charts.drift_heatmap(drift), width="stretch")
     days = sorted(drift["score_date"].unique())
     critical_days = sorted(drift.loc[drift["status"] == "critical", "score_date"].unique())
     default = critical_days[-1] if critical_days else days[-1]
@@ -398,25 +347,7 @@ def page_drift(path: str | None, cfg: Config, overview: data.Overview) -> None:
             "detection. The drift is not real."
         )
     features = pd.DataFrame(summary["features"])
-    bars = (
-        alt.Chart(features)
-        .mark_bar()
-        .encode(
-            x=alt.X("psi:Q", title="PSI"),
-            y=alt.Y("feature:N", sort="-x", title=None),
-            color=alt.Color(
-                "status:N",
-                scale=alt.Scale(domain=list(STATUS_COLORS), range=list(STATUS_COLORS.values())),
-            ),
-            tooltip=["feature", alt.Tooltip("psi:Q", format=".3f"), "status"],
-        )
-    )
-    rules = (
-        alt.Chart(pd.DataFrame({"psi": [warn, critical]}))
-        .mark_rule(strokeDash=[4, 4])
-        .encode(x="psi:Q")
-    )
-    st.altair_chart((bars + rules).properties(height=240), width="stretch")
+    st.altair_chart(charts.drift_on_day(features, warn, critical), width="stretch")
     counts = summary["counts"]
     st.caption(
         f"{day}: {counts['critical']} critical, {counts['warn']} warn, {counts['ok']} ok. "
