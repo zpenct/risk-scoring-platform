@@ -25,7 +25,7 @@ API_PORT ?= 8000
 RELEASE_ARGS ?=
 
 .PHONY: setup lint test data-synth data-check train validate release up down backfill serve \
-	loadtest drift mcp agent agent-eval demo bq-check check-links check-repo
+	loadtest drift mcp agent agent-eval demo bq-check bq-live check-links check-repo
 
 # Creates .venv only if it does not exist (Windows refuses to overwrite a running python.exe).
 setup:
@@ -65,6 +65,8 @@ backfill:
 
 bq-check:
 	$(PY) -m riskplat.warehouse.bq_check
+bq-live:
+	$(PY) scripts/bq_live.py
 
 serve:
 	$(PY) -m uvicorn riskplat.serving.app:create_app --factory --host $(API_HOST) --port $(API_PORT)

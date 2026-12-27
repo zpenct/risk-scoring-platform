@@ -44,7 +44,13 @@ No credit card or billing is needed. Free-tier limits at the time of writing: ab
    GOOGLE_APPLICATION_CREDENTIALS=D:\secrets\gcp-risk.json
    ```
 
-7. Verify with `make bq-check`.
+7. Verify with `make bq-check` (writes a scratch table twice, checks one copy remains, deletes it).
+8. Optional: run `make bq-live`. It backfills 32 days of **synthetic** data into `features_daily`, `predictions_daily` and `drift_daily` of your dataset, compares them with a DuckDB run and checks idempotency. It takes about 7 minutes and ends with `BQ LIVE PASS` or `BQ LIVE FAIL`.
+
+Two things to know about the sandbox:
+
+- **The sandbox silently drops partitions older than 60 days.** A load into `table$20180430` reports success and the partition is gone. The real test period (April and May 2018) therefore cannot be stored. `make bq-live` shifts the synthetic calendar so that the last test day is today; do not read its dates as transaction dates.
+- Your computer's clock must be correct. With a clock several hours off, Google rejects the credentials with `invalid_grant: Invalid JWT ... iat and exp`.
 
 ## LLM API key (analyst agent)
 

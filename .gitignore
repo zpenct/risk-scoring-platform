@@ -34,3 +34,5 @@ reports/loadtest/raw/
 
 # Work folder of `make demo`
 data/demo/
+# Work folder of `make bq-live`
+data/bq-live/

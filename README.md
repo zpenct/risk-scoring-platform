@@ -8,7 +8,7 @@ A fraud risk scoring platform built on the public IEEE-CIS Fraud dataset. It sco
 - **Drift and rollout:** daily PSI per feature and for the score, shadow then canary then full rollout, rollback by changing one file.
 - **Agent:** an MCP server with four read-only tools and a small agent that must cite the tool output it used.
 
-**Status.** `make test` passes offline (604 tests, 3 skipped Airflow DAG tests that only run inside the Airflow container). One thing has not been run: a live BigQuery load (it needs your own GCP project; the backend is tested against a fake client). Details and every number below: [`docs/RESULTS.md`](docs/RESULTS.md).
+**Status.** `make test` passes offline (604 tests, 3 skipped Airflow DAG tests that only run inside the Airflow container). The BigQuery backend was also run live once against a free sandbox project (synthetic data, shifted calendar, see below). Details and every number below: [`docs/RESULTS.md`](docs/RESULTS.md).
 
 ## Architecture
 
@@ -84,7 +84,7 @@ make demo         # about 70 s on a laptop; ends with DEMO PASS or DEMO FAIL
 | `make up`, `make down` | Docker Compose: Airflow, Postgres, Redis, API |
 | `make serve`, `make loadtest` | run the API locally, run the Locust scenarios against the compose stack |
 | `make mcp`, `make agent`, `make agent-eval` | MCP server, analyst agent, 10-question evaluation (need `LLM_API_KEY`) |
-| `make bq-check` | live BigQuery smoke test (needs your GCP project) |
+| `make bq-check`, `make bq-live` | live BigQuery smoke test, and a live 32-day backfill with checks (need your GCP project) |
 | `make check-links` | check relative links in the Markdown files |
 
 Real data, BigQuery and the agent are opt-in; how to set them up is in [`docs/SETUP.md`](docs/SETUP.md).
@@ -117,7 +117,7 @@ The cache lowered p95 from 136.7 to 110.3 ms. The target (p95 under 100 ms) was 
 
 **Agent** (`reports/agent/eval-20261206T212225Z.md`): 10 of 10 questions passed the mechanical checks with DeepSeek `deepseek-flash`, one run, real data. The checks cannot judge correctness; the report holds every answer, and one answer (q04) contains a small counting error that the checks did not catch.
 
-**BigQuery:** not run. The backend is tested only against a fake client (21 tests). Nothing in this README claims a live BigQuery result.
+**BigQuery** (`make bq-live`, sandbox project, synthetic data with the calendar shifted so the last test day is today, simulated drift on the last 7 days): 32 of 32 days written to `features_daily` and `predictions_daily` (9,600 rows each, 32 partitions), `drift_daily` 256 rows. Predictions are identical to a DuckDB run of the same config on all 32 days, rerunning two days leaves counts and content unchanged, and writing an empty frame removes a partition. This is not the real IEEE data: the sandbox drops partitions older than 60 days, so the 2018 test period cannot be stored there (D37).
 
 ## Limitations and assumptions
 
@@ -127,7 +127,7 @@ The cache lowered p95 from 136.7 to 110.3 ms. The target (p95 under 100 ms) was 
 - Drift in the demo and in the drift example is simulated and labelled as such. The real-data drift rows are natural shift and were not investigated.
 - v2 overfits the training split (PR-AUC 0.89 train vs 0.58 validation on real data). It was not tuned (D6).
 - The demo uses an in-memory Redis. Real Redis behaviour is covered by the Docker load test only.
-- BigQuery sandbox tables expire after 60 days and the sandbox has no streaming; both facts come from Google's documentation at the time of writing and should be re-checked.
+- BigQuery sandbox tables and partitions expire after 60 days and the sandbox has no streaming. A partition dated more than 60 days ago is accepted by the load job and then vanishes without an error (observed with a 2018 partition on 2026-12-27). The BigQuery run therefore uses synthetic data with a shifted calendar.
 - Airflow runs riskplat tasks in a second virtualenv because the Airflow constraints and riskplat need different pandas versions (D26).
 - The agent eval is small (10 questions, one run) and uses a paid third-party model.
 

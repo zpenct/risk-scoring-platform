@@ -78,8 +78,21 @@ Real data, `make backfill` over the 32 test days (2018-04-30 to 2018-05-31) with
 
 92,427 equals the test split. 3,385 rows (3.66%) are decided `block`. Idempotency is tested (`tests/unit/test_batch_tasks.py`, `tests/integration/test_backfill_idempotent.py`: two runs give identical files and partitions) and the demo reruns one day and compares the partition (check `idempotent rerun`).
 
-Backfill through Airflow (`airflow dags backfill`) and `airflow dags test daily_scoring` were run in the Docker stack. `airflow dags test daily_scoring 2018-04-30` ran all four tasks to success (3,101 rows, 74 blocked, model v1) and left 3,101 rows after repeated runs. `airflow dags backfill` over 2018-04-30 to 2018-05-01 ran 2 DAG runs and 8 tasks with no failures. No live BigQuery run exists (section 9).
+Backfill through Airflow (`airflow dags backfill`) and `airflow dags test daily_scoring` were run in the Docker stack. `airflow dags test daily_scoring 2018-04-30` ran all four tasks to success (3,101 rows, 74 blocked, model v1) and left 3,101 rows after repeated runs. `airflow dags backfill` over 2018-04-30 to 2018-05-01 ran 2 DAG runs and 8 tasks with no failures. The BigQuery run is described at the end of this section.
 
+**Live BigQuery run** (`make bq-live`, project in the free sandbox, dataset location US, Windows 11 laptop over a home connection). Synthetic data with the calendar shifted so the last test day is the day of the run (2026-12-27), model v1, simulated drift on the last 7 days. This is not the real data: the sandbox drops partitions older than 60 days, and the real test period is in 2018 (D37). Checks from the final run:
+
+| Check | Result |
+|---|---|
+| Backfill, 32 test days | 32 of 32 days into BigQuery, 400 s (about 12.5 s per day, three load jobs per day); the same backfill into DuckDB took 28 s |
+| `features_daily`, `predictions_daily` | 9,600 rows and 32 partitions each, equal to DuckDB |
+| `predictions_daily` against DuckDB | scores within 1e-12, same decisions and model version, on 32 of 32 days |
+| Rerun of the first and last day | row counts and the first day's content unchanged |
+| `drift_daily` | 256 rows, 56 labelled `simulated`, no failed day |
+| Empty frame | the partition is removed (`delete_table("table$YYYYMMDD")`) and can be written again |
+| MCP tools on BigQuery | `list_risky_transactions` and `get_drift_summary` returned results (run by hand on the first live run, not part of `make bq-live`) |
+
+Notes: in the final run, several backfill attempts (in both the DuckDB and the BigQuery pass) failed on Windows file locks in the work folder inside the repository (`WinError 32` on the DuckDB file, `WinError 5` when renaming a parquet file), and the retries (2) covered them. None of the failed attempts came from BigQuery. This is why the DuckDB pass took 120 s here against 28 s in the earlier run, which used a work folder in the temp directory. Two earlier `make bq-check` runs failed once each (a 400 "Destination deleted/expired during operation" and a 400 "Partitioning specification must be provided") right after the dataset was created and the clock was fixed; three further runs in a row passed and the cause was not found.
 ## 5. Online serving and caching
 
 Source: `reports/loadtest/loadtest-20261206T171452Z.md`, written by `make loadtest`. Real data, model v1. Locust, the API container and Redis all ran on the laptop above, so they competed for CPU. 20 users, about 20 requests per second offered, spawn rate 5/s, 10 s warm-up not counted, 60 s measured per scenario. The API ran as 1 uvicorn worker with a 50 ms Redis deadline and a 200 ms inference budget; 30% of requests repeated one of the last 200 requests.
@@ -169,7 +182,7 @@ The API latencies the demo prints come from an in-process test client with a fak
 
 | Item | Why | How to run |
 |---|---|---|
-| Live BigQuery (`make bq-check`, backfill to BigQuery) | Needs your GCP project and credentials. The backend is tested with a fake client only (21 tests). | [`docs/SETUP.md`](SETUP.md), section BigQuery sandbox |
+| BigQuery with the real 2018 test period | The sandbox drops partitions older than 60 days; the live run used synthetic data with a shifted calendar. A project with billing would keep them (not tried). | [`docs/SETUP.md`](SETUP.md), section BigQuery sandbox |
 | Shadow and canary with real traffic | The thresholds in the runbook are initial assumptions based on an offline v1 vs v2 replay (agreement 92.6%, block ratio 1.85 on the real test split). | [`docs/RUNBOOK.md`](RUNBOOK.md) |
 | Agent eval with Claude | Only DeepSeek was run (D34). | set `LLM_BASE_URL` and `LLM_MODEL` |
 | Clicking a DAG trigger in the Airflow web UI | The equivalent `dags test` and `dags backfill` commands were run instead. | |
@@ -185,4 +198,5 @@ The API latencies the demo prints come from an in-process test client with a fak
 | Warehouse row counts | `SELECT count(*) FROM predictions_daily` on `data/warehouse.duckdb` (after `make backfill`) |
 | Simulated drift table, synthetic metrics, demo checks | `make demo` (writes `data/demo/reports/drift/drift_summary.md`, `data/demo/reports/releases/v2-vs-v1.md`) |
 | Agent evaluation | `reports/agent/eval-20261206T212225Z.md` (`make agent-eval`) |
+| BigQuery live run | `make bq-live` (prints the checks, ends with `BQ LIVE PASS`; needs a GCP project) |
 | Test counts | `make test` (604 passed, 3 skipped, Windows 11; the 3 skipped are Airflow DagBag tests that need the Airflow environment; the `model_release` DagBag assertions were run as a script inside the scheduler container) |
