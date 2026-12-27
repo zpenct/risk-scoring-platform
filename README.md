@@ -10,6 +10,20 @@ A fraud risk scoring platform built on the public IEEE-CIS Fraud dataset. It sco
 
 **Status.** `make test` passes offline (626 tests, 3 skipped Airflow DAG tests that only run inside the Airflow container). The BigQuery backend was also run live once against a free sandbox project (synthetic data, shifted calendar, see below). Details and every number below: [`docs/RESULTS.md`](docs/RESULTS.md).
 
+## See it without running it
+
+- **Results page:** <https://zpenct.github.io/risk-scoring-platform/>. One static page with the model comparison, the release gate report, the batch results, drift, the load test and the agent evaluation, built with `make site` from a local run on the real data ([`site/index.html`](site/index.html) in this repo).
+- **Screenshots** of the local dashboard (`make ui`) and the API docs, real data, model v1:
+
+| | |
+|---|---|
+| ![Overview](docs/img/dashboard-overview.png) | ![Models and release gate](docs/img/dashboard-models.png) |
+| Overview: totals of the warehouse and how the parts connect | v1 against v2 on the time-based splits |
+| ![Drift](docs/img/dashboard-drift.png) | ![Scoring playground](docs/img/dashboard-score.png) |
+| Drift: PSI per feature and day (2018-05-20 is natural shift, not simulated) | The scoring API in process: a second payment of the same card sees one earlier payment |
+| ![Agent](docs/img/dashboard-agent.png) | ![API docs](docs/img/api-docs.png) |
+| The agent answers from a read-only tool and cites it (DeepSeek, one question) | `POST /score` in the FastAPI docs (`make serve`, then `/docs`) |
+
 ## Architecture
 
 **Batch path** (Airflow, one run per day). Every task overwrites its date partition, so a rerun gives the same result.
@@ -85,7 +99,7 @@ make demo         # about 70 s on a laptop; ends with DEMO PASS or DEMO FAIL
 | `make serve`, `make loadtest` | run the API locally, run the Locust scenarios against the compose stack |
 | `make mcp`, `make agent`, `make agent-eval` | MCP server, analyst agent, 10-question evaluation (need `LLM_API_KEY`) |
 | `make bq-check`, `make bq-live` | live BigQuery smoke test, and a live 32-day backfill with checks (need your GCP project) |
-| `make ui` | the local dashboard below (needs the `serving` and `ui` extras) |
+| `make ui`, `make site` | the local dashboard and the static results page below |
 | `make check-links` | check relative links in the Markdown files |
 
 Real data, BigQuery and the agent are opt-in; how to set them up is in [`docs/SETUP.md`](docs/SETUP.md).
@@ -111,6 +125,8 @@ make ui                       # the same, on your own models/ and warehouse (.en
 | Ask the agent | questions to the analyst agent with its tool calls and sources (needs `LLM_API_KEY`; each question is a paid API call) |
 
 Nothing on these pages writes to the warehouse, `models/` or a real Redis (D38). The dashboard binds to `127.0.0.1` and has no login, so do not expose it publicly.
+
+To publish a static copy of the same results, run `pip install -e ".[site]"` and `make site`, then commit `site/index.html`. The Pages workflow deploys it (D39). `make site SITE_ARGS=--demo` builds it from the results of `make demo` instead.
 
 ## Results (summary)
 
@@ -178,4 +194,4 @@ The cache lowered p95 from 136.7 to 110.3 ms. The target (p95 under 100 ms) was 
 
 ## Tech stack
 
-Python 3.12, pandas, scikit-learn, LightGBM, DuckDB, Apache Airflow 2.11 (Docker Compose, LocalExecutor, Postgres), Google BigQuery (sandbox, opt-in), FastAPI, Redis, Locust, MCP Python SDK, DeepSeek through the Anthropic SDK (opt-in), Streamlit and Altair (dashboard), pytest, ruff, GitHub Actions.
+Python 3.12, pandas, scikit-learn, LightGBM, DuckDB, Apache Airflow 2.11 (Docker Compose, LocalExecutor, Postgres), Google BigQuery (sandbox, opt-in), FastAPI, Redis, Locust, MCP Python SDK, DeepSeek through the Anthropic SDK (opt-in), Streamlit and Altair (dashboard), matplotlib (static page), pytest, ruff, GitHub Actions.
