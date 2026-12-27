@@ -45,6 +45,12 @@ agent = [
 loadtest = [
     "locust>=2.48,<3",
 ]
+# The local dashboard (`make ui`). Its scoring page runs the API in process, so it also needs
+# the serving extra; fakeredis stands in for Redis there.
+ui = [
+    "streamlit>=1.69,<2",
+    "fakeredis>=2.41,<3",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

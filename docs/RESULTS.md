@@ -199,4 +199,4 @@ The API latencies the demo prints come from an in-process test client with a fak
 | Simulated drift table, synthetic metrics, demo checks | `make demo` (writes `data/demo/reports/drift/drift_summary.md`, `data/demo/reports/releases/v2-vs-v1.md`) |
 | Agent evaluation | `reports/agent/eval-20261206T212225Z.md` (`make agent-eval`) |
 | BigQuery live run | `make bq-live` (prints the checks, ends with `BQ LIVE PASS`; needs a GCP project) |
-| Test counts | `make test` (604 passed, 3 skipped, Windows 11; the 3 skipped are Airflow DagBag tests that need the Airflow environment; the `model_release` DagBag assertions were run as a script inside the scheduler container) |
+| Test counts | `make test` (626 passed, 3 skipped, Windows 11; the 3 skipped are Airflow DagBag tests that need the Airflow environment; the `model_release` DagBag assertions were run as a script inside the scheduler container) |

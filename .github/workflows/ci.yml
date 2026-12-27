@@ -20,9 +20,10 @@ jobs:
           cache-dependency-path: pyproject.toml
       # Extras: the bigquery extra only runs the mocked unit tests (no network, no credentials).
       # The serving tests and the demo use fakeredis, so no Redis service container is needed.
+      # The ui extra runs the dashboard tests headless (Streamlit's AppTest, no browser).
       # The loadtest extra and Docker are not needed. No secrets or cloud access anywhere.
       - name: Install
-        run: pip install -e ".[dev,bigquery,serving,agent]"
+        run: pip install -e ".[dev,bigquery,serving,agent,ui]"
       # The same commands a developer runs locally.
       - name: Lint
         run: make lint

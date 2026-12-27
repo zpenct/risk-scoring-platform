@@ -21,11 +21,16 @@ DEMO_ARGS ?=
 # Address of `make serve`.
 API_HOST ?= 127.0.0.1
 API_PORT ?= 8000
+# Dashboard of `make ui`: address, port and extra arguments of the app, for example
+# UI_ARGS=--demo (results of `make demo`) or UI_ARGS="--config path/to/config.yaml".
+UI_HOST ?= 127.0.0.1
+UI_PORT ?= 8501
+UI_ARGS ?=
 # Extra arguments of `make release`, for example RELEASE_ARGS="--candidate v2 --champion none".
 RELEASE_ARGS ?=
 
 .PHONY: setup lint test data-synth data-check train validate release up down backfill serve \
-	loadtest drift mcp agent agent-eval demo bq-check bq-live check-links check-repo
+	loadtest drift mcp agent agent-eval demo ui bq-check bq-live check-links check-repo
 
 # Creates .venv only if it does not exist (Windows refuses to overwrite a running python.exe).
 setup:
@@ -63,6 +68,8 @@ down:
 backfill:
 	$(PY) -m riskplat.batch.backfill
 
+ui:
+	$(PY) -m streamlit run src/riskplat/ui/app.py --server.address $(UI_HOST) --server.port $(UI_PORT) --server.headless true --browser.gatherUsageStats false -- $(UI_ARGS)
 bq-check:
 	$(PY) -m riskplat.warehouse.bq_check
 bq-live:
