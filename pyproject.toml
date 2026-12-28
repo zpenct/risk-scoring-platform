@@ -56,6 +56,10 @@ site = [
     "markdown>=3.11,<4",
     "matplotlib>=3.11,<4",
 ]
+# Hosting the dashboard on a downloaded results bundle (`make bundle`, Streamlit Cloud).
+hosted = [
+    "huggingface_hub>=2.8,<3",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -6,12 +6,16 @@ same models and warehouse as the other commands.
 
 Pages: overview, models and release gate, batch results, drift, a scoring playground (the real
 API in process, in-memory Redis) and the analyst agent (needs ``LLM_API_KEY``).
+
+With ``UI_HOSTED=true`` (Streamlit secrets or env) the app shows a downloaded results bundle
+instead (``riskplat.ui.hosted``) and the live agent is off.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -21,7 +25,7 @@ import streamlit as st
 
 from riskplat.config import Config, ConfigError, load_config
 from riskplat.mcp_server.tools import AnalystTools, is_error
-from riskplat.ui import charts, data
+from riskplat.ui import charts, data, hosted
 from riskplat.ui.playground import Playground
 
 PAGES = (
@@ -70,14 +74,36 @@ digraph {
 """
 
 
+def settings_env() -> dict[str, str]:
+    """Process environment plus the top-level Streamlit secrets (Community Cloud)."""
+    env = dict(os.environ)
+    try:
+        env.update({k: str(v) for k, v in st.secrets.items() if not isinstance(v, dict)})
+    except FileNotFoundError:  # no secrets file: local run
+        pass
+    return env
+
+
+def is_hosted() -> bool:
+    return hosted.hosted_enabled(settings_env())
+
+
+@st.cache_resource(show_spinner="Downloading the results bundle ...")
+def get_hosted() -> tuple[str, hosted.Manifest]:
+    path, manifest = hosted.prepare_hosted(settings_env())
+    return str(path), manifest
+
+
 def config_path() -> str | None:
-    """Config file from the command line (after ``--``) or the session override (tests).
+    """Config file from the session override (tests), hosted mode or the command line.
 
     ``--config FILE`` uses that file; ``--demo`` uses the results of ``make demo``; neither
     uses the normal configuration (``None``).
     """
     if CONFIG_PATH_KEY in st.session_state:
         return st.session_state[CONFIG_PATH_KEY]
+    if is_hosted():
+        return get_hosted()[0]
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--config")
     parser.add_argument("--demo", action="store_true")
@@ -98,7 +124,7 @@ def get_config(path: str | None) -> Config:
     if not path:
         return load_config()
     cfg = load_config(Path(path))
-    if cfg.llm_api_key is not None:
+    if cfg.llm_api_key is not None or is_hosted():
         return cfg
     try:
         repo = load_config()
@@ -493,6 +519,18 @@ def page_agent(path: str | None, cfg: Config, overview: data.Overview) -> None:
         "`score_transaction`. Every number must cite the tool call it came from. It cannot "
         "change thresholds, models or data."
     )
+    if is_hosted():
+        st.info(
+            "The live agent is off in this public demo, so nobody spends the owner's LLM "
+            "quota. Below is a recorded evaluation run: ten questions, the tools the agent "
+            "called and its full answers. Run `make ui` locally with `LLM_API_KEY` to ask "
+            "your own questions."
+        )
+        report = data.latest_report(cfg, data.AGENT_REPORTS_DIR)
+        if report is not None:
+            with st.container(border=True):
+                st.markdown(report.read_text(encoding="utf-8"))
+        return
     if cfg.llm_api_key is None:
         st.warning(
             "No `LLM_API_KEY` is set, so the agent is off. Put a key in `.env` (see "
@@ -571,6 +609,14 @@ def sidebar(cfg: Config, overview: data.Overview) -> str:
         )
         if overview.simulated_days:
             st.caption(f"{overview.simulated_days} days carry simulated drift (labelled).")
+        if is_hosted():
+            manifest = get_hosted()[1]
+            st.divider()
+            st.caption(
+                f"Public demo: a snapshot of a local run, built {manifest.built_at} from "
+                f"commit {manifest.git_commit}. The scoring playground is shared by all "
+                "visitors (one in-memory Redis). No login, nothing is stored."
+            )
     return page
 
 
@@ -578,7 +624,7 @@ def main() -> None:
     st.set_page_config(page_title="Risk scoring platform", layout="wide")
     try:
         path = config_path()
-    except data.DemoNotFoundError as exc:
+    except (data.DemoNotFoundError, hosted.BundleError) as exc:
         st.error(str(exc))
         return
     try:

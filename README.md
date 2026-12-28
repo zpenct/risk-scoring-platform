@@ -99,7 +99,7 @@ make demo         # about 70 s on a laptop; ends with DEMO PASS or DEMO FAIL
 | `make serve`, `make loadtest` | run the API locally, run the Locust scenarios against the compose stack |
 | `make mcp`, `make agent`, `make agent-eval` | MCP server, analyst agent, 10-question evaluation (need `LLM_API_KEY`) |
 | `make bq-check`, `make bq-live` | live BigQuery smoke test, and a live 32-day backfill with checks (need your GCP project) |
-| `make ui`, `make site` | the local dashboard and the static results page below |
+| `make ui`, `make site`, `make bundle` | the local dashboard, the static results page, and the bundle for the public dashboard ([`docs/HOSTING.md`](docs/HOSTING.md)) |
 | `make check-links` | check relative links in the Markdown files |
 
 Real data, BigQuery and the agent are opt-in; how to set them up is in [`docs/SETUP.md`](docs/SETUP.md).
@@ -191,6 +191,7 @@ The cache lowered p95 from 136.7 to 110.3 ms. The target (p95 under 100 ms) was 
 | [`docs/SERVING.md`](docs/SERVING.md) | API usage, settings, load test |
 | [`docs/RUNBOOK.md`](docs/RUNBOOK.md) | Validate, shadow, canary, promote, roll back |
 | [`docs/SETUP.md`](docs/SETUP.md) | Optional setup: Docker, real data, BigQuery, LLM key |
+| [`docs/HOSTING.md`](docs/HOSTING.md) | Publishing the dashboard on Streamlit Community Cloud |
 
 ## Tech stack
 

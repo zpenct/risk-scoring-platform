@@ -36,3 +36,7 @@ reports/loadtest/raw/
 data/demo/
 # Work folder of `make bq-live`
 data/bq-live/
+# Results bundle of `make bundle` (real data; uploaded to a private repository only)
+data/bundle/
+# Local Streamlit secrets
+.streamlit/secrets.toml

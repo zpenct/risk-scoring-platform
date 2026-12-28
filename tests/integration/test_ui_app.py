@@ -119,6 +119,43 @@ def test_agent_page_without_a_key_explains_what_to_do(app: AppTest) -> None:
     assert not app.chat_input
 
 
+@pytest.fixture
+def hosted_app(scored_world: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppTest:
+    """The dashboard in hosted mode on a bundle of ``scored_world`` (no download)."""
+    import streamlit as st
+
+    from riskplat.ui import hosted
+
+    bundle = hosted.build_bundle(scored_world, tmp_path / hosted.BUNDLE_FILENAME)
+    monkeypatch.setattr(hosted, "HOSTED_DIR", tmp_path / "unpacked")
+    monkeypatch.setenv("UI_HOSTED", "true")
+    monkeypatch.setenv("UI_BUNDLE_PATH", str(bundle))
+    monkeypatch.setenv("LLM_API_KEY", "a-key-the-hosted-app-must-not-use")
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    at = AppTest.from_file(APP, default_timeout=TIMEOUT_S)
+    at.run()
+    yield at
+    st.cache_resource.clear()
+
+
+def test_hosted_mode_shows_the_bundle_and_turns_the_agent_off(
+    hosted_app: AppTest, scored_world: Config
+) -> None:
+    before = _checksums(scored_world)
+    assert not hosted_app.exception, [e.value for e in hosted_app.exception]
+    assert {m.label: m.value for m in hosted_app.metric}["Days scored"] == "5"
+    assert any("Public demo" in c.value for c in hosted_app.sidebar.caption)
+    _go(hosted_app, "Ask the agent")
+    assert any("off in this public demo" in i.value for i in hosted_app.info)
+    assert not hosted_app.chat_input
+    _go(hosted_app, "Score a transaction")
+    _button(hosted_app, "Score").click().run()
+    assert {m.label for m in hosted_app.metric} >= {"Score", "Cached", "Degraded"}
+    assert not hosted_app.exception
+    assert _checksums(scored_world) == before
+
+
 def test_agent_page_with_a_key_offers_the_chat(
     app: AppTest, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -155,9 +155,6 @@ class SiteInputs:
     built_at: datetime
 
 
-# ---------------------------------------------------------------------------------------------
-
-
 def git_output(*args: str) -> str | None:
     try:
         done = subprocess.run(
@@ -223,10 +220,6 @@ def collect(cfg: Config, repo_url: str | None = None) -> SiteInputs:
         repo_url=repo_url or repo_web_url(git_output("remote", "get-url", "origin")),
         built_at=datetime.now(UTC).replace(microsecond=0),
     )
-
-
-# ---------------------------------------------------------------------------------------------
-# Charts (inline SVG)
 
 
 def _svg(figure, name: str) -> str:
@@ -305,10 +298,6 @@ def drift_svg(drift: pd.DataFrame) -> str:
     )
     axes.spines[:].set_visible(False)
     return _svg(figure, "drift")
-
-
-# ---------------------------------------------------------------------------------------------
-# HTML pieces
 
 
 def esc(value: object) -> str:

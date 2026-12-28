@@ -44,6 +44,8 @@ CREDENTIAL_PATTERNS = (
     (re.compile("-----BEGIN [A-Z ]*PRIVATE" + " KEY-----"), "private key block"),
     (re.compile(f"\\b(?:{_KEY_NAMES})\\s*[=:]\\s*[\"']?[A-Za-z0-9._\\-]{{8,}}"), "API key value"),
     (re.compile("\\bsk" + "-[A-Za-z0-9_\\-]{20,}"), "token that looks like an API key"),
+    (re.compile("\\bhf" + "_[A-Za-z0-9]{30,}"), "Hugging Face token"),
+    (re.compile("\\bHF_" + "TOKEN\\s*[=:]\\s*[\"']?[A-Za-z0-9_]{8,}"), "Hugging Face token value"),
 )
 
 
