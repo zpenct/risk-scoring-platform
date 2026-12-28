@@ -1,3 +1,4 @@
 # Streamlit Community Cloud installs this file (it takes precedence over pyproject.toml).
-# The package itself, with the extras the hosted dashboard needs.
-.[serving,ui,hosted]
+# Editable install: the app imports the package straight from the checkout, so a push takes
+# effect without a reinstall (Community Cloud reinstalls only when this file changes).
+-e .[serving,ui,hosted]

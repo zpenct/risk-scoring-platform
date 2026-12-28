@@ -61,7 +61,7 @@ $env:UI_HOSTED="true"; $env:UI_BUNDLE_PATH="data/bundle/bundle.tar.gz"; make ui
 
 4. **Deploy**. The first build installs the dependencies from `requirements.txt` (the package with the `serving`, `ui` and `hosted` extras) and `packages.txt` (the OpenMP runtime LightGBM needs), which takes a few minutes. The first page view then downloads the bundle.
 
-Every push to `main` redeploys the app. A new bundle needs a restart: **Manage app** > **Reboot app**.
+Every push to `main` redeploys the app. `requirements.txt` installs the package in editable mode, so code changes take effect without a reinstall. A new bundle needs a restart: **Manage app** > **Reboot app**.
 
 ## Troubleshooting
 
