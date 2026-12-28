@@ -59,6 +59,9 @@ ENV_REPO = "HF_BUNDLE_REPO"
 ENV_TOKEN = "HF_TOKEN"
 ENV_BUNDLE_PATH = "UI_BUNDLE_PATH"
 REPORT_FOLDERS = ("releases", "drift", "loadtest", "agent")
+# Repository files the app needs. The hosted package is installed into site-packages, where
+# PROJECT_ROOT does not point at the repository, so the bundle carries them.
+REPO_FILES = (CONFIG_IN_ROOT, Path("docs") / "examples" / "score_request.json")
 
 
 class BundleError(Exception):
@@ -131,6 +134,8 @@ def bundle_members(cfg: Config) -> dict[str, Path]:
             members[f"reports/{folder}/{path.name}"] = path
     for path in sorted((cfg.reports_dir / "figures").glob("*.png")):
         members[f"reports/figures/{path.name}"] = path
+    for relative in REPO_FILES:
+        members[relative.as_posix()] = PROJECT_ROOT / relative
     return members
 
 
@@ -229,11 +234,12 @@ def unpack_bundle(bundle: Path, root: Path) -> Manifest:
 
 def write_hosted_config(root: Path, manifest: Manifest) -> Path:
     """Config file that makes ``root`` the repository root (read-only DuckDB, no agent)."""
-    settings = yaml.safe_load(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
+    path = root / CONFIG_IN_ROOT
+    source = path if path.is_file() else DEFAULT_CONFIG_PATH  # bundles before REPO_FILES
+    settings = yaml.safe_load(source.read_text(encoding="utf-8"))
     settings["data_source"] = manifest.data_source or settings["data_source"]
     settings["warehouse_backend"] = "duckdb"
     settings["start_date"] = manifest.start_date
-    path = root / CONFIG_IN_ROOT
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(settings, sort_keys=False), encoding="utf-8")
     return path

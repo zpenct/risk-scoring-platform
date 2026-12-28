@@ -124,10 +124,17 @@ def hosted_app(scored_world: Config, tmp_path: Path, monkeypatch: pytest.MonkeyP
     """The dashboard in hosted mode on a bundle of ``scored_world`` (no download)."""
     import streamlit as st
 
+    from riskplat.ui import data as ui_data
     from riskplat.ui import hosted
 
     bundle = hosted.build_bundle(scored_world, tmp_path / hosted.BUNDLE_FILENAME)
     monkeypatch.setattr(hosted, "HOSTED_DIR", tmp_path / "unpacked")
+    # As on Streamlit Cloud: the package is installed into site-packages, so the repository's
+    # files (config/default.yaml, docs/examples) are not reachable through PROJECT_ROOT.
+    missing = tmp_path / "no-repo"
+    monkeypatch.setattr(hosted, "DEFAULT_CONFIG_PATH", missing / "config" / "default.yaml")
+    monkeypatch.setattr(config_module, "DEFAULT_CONFIG_PATH", missing / "config" / "default.yaml")
+    monkeypatch.setattr(ui_data, "PROJECT_ROOT", missing)
     monkeypatch.setenv("UI_HOSTED", "true")
     monkeypatch.setenv("UI_BUNDLE_PATH", str(bundle))
     monkeypatch.setenv("LLM_API_KEY", "a-key-the-hosted-app-must-not-use")

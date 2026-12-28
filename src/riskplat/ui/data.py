@@ -225,9 +225,12 @@ def latest_report(cfg: Config, folder: str) -> Path | None:
     return files[0] if files else None
 
 
-def example_request() -> dict[str, Any]:
-    """The documented example request (``docs/examples/score_request.json`` of the repo)."""
-    path = PROJECT_ROOT / EXAMPLE_REQUEST
+def example_request(root: Path | None = None) -> dict[str, Any]:
+    """The documented example request (``docs/examples/score_request.json``), from ``root``
+    (a hosted bundle) when it has one, else from the repository."""
+    path = root / EXAMPLE_REQUEST if root is not None else None
+    if path is None or not path.is_file():
+        path = PROJECT_ROOT / EXAMPLE_REQUEST
     return json.loads(path.read_text(encoding="utf-8"))
 
 

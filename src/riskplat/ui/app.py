@@ -396,7 +396,7 @@ def page_score(path: str | None, cfg: Config, overview: data.Overview) -> None:
     if notice:
         st.info(notice)
     if BODY_KEY not in st.session_state:
-        st.session_state[BODY_KEY] = data.example_request()
+        st.session_state[BODY_KEY] = data.example_request(cfg.root)
     body: dict[str, Any] = dict(st.session_state[BODY_KEY])
 
     left, right = st.columns([3, 2])

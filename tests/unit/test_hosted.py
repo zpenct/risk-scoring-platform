@@ -76,6 +76,17 @@ def test_paths_outside_the_target_are_rejected(tmp_path: Path) -> None:
     assert not (tmp_path / "outside.txt").exists()
 
 
+def test_the_bundle_works_without_the_repository(
+    bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On Streamlit Cloud the installed package cannot read the repository's files."""
+    monkeypatch.setattr(hosted, "DEFAULT_CONFIG_PATH", tmp_path / "missing.yaml")
+    monkeypatch.setattr(data, "PROJECT_ROOT", tmp_path / "no-repo")
+    path, _ = hosted.prepare_hosted({hosted.ENV_BUNDLE_PATH: str(bundle)}, base=tmp_path)
+    cfg = load_config(path, env={})
+    assert data.example_request(cfg.root)["transaction_id"] > 0
+
+
 def test_prepare_uses_a_local_bundle_and_needs_settings_otherwise(
     bundle: Path, tmp_path: Path
 ) -> None:
